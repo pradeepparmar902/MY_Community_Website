@@ -15218,6 +15218,9 @@ function Donations({ mob, auth, C }) {
   const [previewRecord, setPreviewRecord] = useState(null);
   const [sharingState, setSharingState] = useState("");
   const [dynColF, setDynColF] = useState({});
+  const [editingDonation, setEditingDonation] = useState(null);
+  const [editDraft, setEditDraft] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showAddOfflineModal, setShowAddOfflineModal] = useState(false);
 
@@ -15985,6 +15988,31 @@ function Donations({ mob, auth, C }) {
               </td>
               <td style={{padding:"10px 12px"}}>
                 <div style={{display:"flex",gap:4, flexWrap:"wrap", alignItems: "center"}}>
+                  <button
+                    onClick={() => {
+                      const dynValues = {};
+                      dynamicFormCols.forEach(col => {
+                        dynValues[col.key] = getDynCellVal(r, col);
+                      });
+                      setEditingDonation(r);
+                      setEditDraft({
+                        receiptNo: r.receiptNo || "",
+                        receiptDate: getReceiptDate(r) || "",
+                        txnNo: r.utr || r.razorpay_payment_id || "",
+                        transactionDate: getTxnDate(r) || "",
+                        paymentMode: r.paymentMode || (r.isOffline ? "Offline" : "Manual UPI"),
+                        status: r.status || "Pending",
+                        pan: r.pan || "",
+                        amount: r.amount !== undefined && r.amount !== null ? String(r.amount) : "",
+                        dynValues,
+                        regenPdf: r.status === "Verified"
+                      });
+                    }}
+                    style={{padding:"4px 9px",borderRadius:6,background:"#EEF2FF",border:"1px solid #C7D2FE",color:"#3730A3",cursor:"pointer",fontSize:".72rem",fontWeight:700}}
+                    title="Edit transaction & donor details"
+                  >
+                    ✏️ Edit
+                  </button>
                   {!r.receiptNo && r.status === "Verified" && (
                     <button onClick={()=>assignReceiptNumber(r)} style={{padding:"4px 9px",borderRadius:6,background:"var(--sf)",border:"none",color:"white",cursor:"pointer",fontSize:".72rem",fontWeight:600}}>Assign No.</button>
                   )}
@@ -16097,6 +16125,189 @@ function Donations({ mob, auth, C }) {
                   }
                 }}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingDonation && editDraft && (
+        <div style={{position:"fixed", inset:0, background:"rgba(15,23,42,0.65)", zIndex:99998, display:"flex", alignItems:"center", justifyContent:"center", padding:16}}>
+          <div style={{background:"white", borderRadius:16, width:"100%", maxWidth:720, maxHeight:"90vh", display:"flex", flexDirection:"column", overflow:"hidden", boxShadow:"0 24px 60px rgba(0,0,0,0.35)"}}>
+            <div style={{padding:"16px 22px", borderBottom:"1px solid var(--bd)", background:"#F8FAFC", display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+              <div>
+                <div style={{fontWeight:800, fontSize:"1.08rem", color:"var(--dt)"}}>✏️ Edit Donation Transaction</div>
+                <div style={{fontSize:".75rem", color:"var(--mu)", marginTop:2}}>Record ID: <strong style={{fontFamily:"monospace"}}>{editingDonation.id}</strong></div>
+              </div>
+              <button type="button" onClick={() => { setEditingDonation(null); setEditDraft(null); }} style={{background:"#E2E8F0", border:"none", color:"var(--dt)", cursor:"pointer", fontSize:"1.3rem", width:34, height:34, borderRadius:"50%", fontWeight:700}}>&times;</button>
+            </div>
+
+            <div style={{padding:"18px 22px", overflowY:"auto", flex:1}}>
+              {/* Transaction & Receipt Section */}
+              <div style={{fontSize:".78rem", fontWeight:800, color:"var(--dt)", textTransform:"uppercase", letterSpacing:.5, marginBottom:10}}>
+                Receipt &amp; Transaction Details
+              </div>
+              <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(190px, 1fr))", gap:12, marginBottom:20, background:"#F8FAFC", padding:14, borderRadius:10, border:"1px solid #E2E8F0"}}>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Receipt No.</label>
+                  <input type="text" value={editDraft.receiptNo} onChange={e => setEditDraft(p => ({...p, receiptNo: e.target.value}))} placeholder="e.g. VGCT2026-27/1" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Receipt Date</label>
+                  <input type="text" value={editDraft.receiptDate} onChange={e => setEditDraft(p => ({...p, receiptDate: e.target.value}))} placeholder="e.g. 12 Dec 2026" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Transaction / UTR No.</label>
+                  <input type="text" value={editDraft.txnNo} onChange={e => setEditDraft(p => ({...p, txnNo: e.target.value}))} placeholder="UTR / Razorpay Txn ID" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Transaction Date</label>
+                  <input type="text" value={editDraft.transactionDate} onChange={e => setEditDraft(p => ({...p, transactionDate: e.target.value}))} placeholder="e.g. 12 Dec 2026" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Payment Mode</label>
+                  <select value={editDraft.paymentMode} onChange={e => setEditDraft(p => ({...p, paymentMode: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}>
+                    <option value="Manual UPI">Manual UPI</option>
+                    <option value="Razorpay">Razorpay</option>
+                    <option value="Razorpay Link">Razorpay Link</option>
+                    <option value="Offline">Offline</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="NEFT / Bank Transfer">NEFT / Bank Transfer</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Status</label>
+                  <select value={editDraft.status} onChange={e => setEditDraft(p => ({...p, status: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}>
+                    <option value="Pending Verification">Pending Verification</option>
+                    <option value="Submitted (Awaiting Verification)">Submitted (Awaiting Verification)</option>
+                    <option value="Pending (Payment Link)">Pending (Payment Link)</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Verified">Verified</option>
+                    <option value="Rejected">Rejected</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Amount (Rs.)</label>
+                  <input type="number" value={editDraft.amount} onChange={e => setEditDraft(p => ({...p, amount: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                </div>
+                <div>
+                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>PAN Number</label>
+                  <input type="text" value={editDraft.pan} onChange={e => setEditDraft(p => ({...p, pan: e.target.value.toUpperCase()}))} placeholder="ABCDE1234F" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", textTransform:"uppercase"}} />
+                </div>
+              </div>
+
+              {/* Dynamic Form Fields */}
+              <div style={{fontSize:".78rem", fontWeight:800, color:"var(--dt)", textTransform:"uppercase", letterSpacing:.5, marginBottom:10}}>
+                Donor &amp; Form Fields
+              </div>
+              <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(210px, 1fr))", gap:12, marginBottom:16}}>
+                {dynamicFormCols.filter(col => !col.isAmount && !col.isPan).map(col => (
+                  <div key={col.key}>
+                    <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>{col.label}</label>
+                    <input
+                      type="text"
+                      value={editDraft.dynValues?.[col.key] ?? ""}
+                      onChange={e => setEditDraft(p => ({...p, dynValues: {...(p.dynValues || {}), [col.key]: e.target.value}}))}
+                      style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <label style={{display:"inline-flex", alignItems:"center", gap:8, fontSize:".8rem", fontWeight:600, color:"var(--dt)", cursor:"pointer"}}>
+                <input type="checkbox" checked={Boolean(editDraft.regenPdf)} onChange={e => setEditDraft(p => ({...p, regenPdf: e.target.checked}))} />
+                Re-generate &amp; update saved Receipt PDF after saving changes
+              </label>
+            </div>
+
+            <div style={{padding:"14px 22px", borderTop:"1px solid var(--bd)", background:"#F8FAFC", display:"flex", justifyContent:"flex-end", gap:10}}>
+              <button type="button" onClick={() => { setEditingDonation(null); setEditDraft(null); }} style={{padding:"9px 18px", borderRadius:8, border:"1px solid #CBD5E1", background:"white", color:"var(--dt)", fontWeight:700, fontSize:".84rem", cursor:"pointer"}}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingEdit}
+                className="bs"
+                onClick={async () => {
+                  setSavingEdit(true);
+                  try {
+                    const r = editingDonation;
+                    const nextCustom = { ...(r.customFormData || {}) };
+                    let updated = {
+                      ...r,
+                      receiptNo: editDraft.receiptNo.trim(),
+                      receiptDate: editDraft.receiptDate.trim(),
+                      utr: editDraft.txnNo.trim(),
+                      razorpay_payment_id: editDraft.txnNo.trim() || r.razorpay_payment_id || "",
+                      transactionDate: editDraft.transactionDate.trim(),
+                      date: editDraft.transactionDate.trim() || r.date || "",
+                      paymentMode: editDraft.paymentMode,
+                      isOffline: editDraft.paymentMode === "Offline" || editDraft.paymentMode === "Cash" || editDraft.paymentMode === "Cheque",
+                      status: editDraft.status,
+                      amount: parseFloat(editDraft.amount) || 0,
+                      pan: editDraft.pan.trim().toUpperCase(),
+                      receiptUrl: ""
+                    };
+
+                    dynamicFormCols.forEach(col => {
+                      if (col.isAmount) {
+                        nextCustom[col.key] = String(updated.amount);
+                        return;
+                      }
+                      if (col.isPan) {
+                        nextCustom[col.key] = updated.pan;
+                        return;
+                      }
+                      const val = String(editDraft.dynValues?.[col.key] ?? "").trim();
+                      nextCustom[col.key] = val;
+                      updated[col.key] = val;
+                      const lk = `${col.key} ${col.label}`.toLowerCase();
+                      if (lk.includes("full name") || lk === "name" || lk.includes("donor")) updated.name = val;
+                      else if (lk.includes("mobile") || lk.includes("phone") || lk.includes("contact")) updated.phone = val;
+                      else if (lk.includes("email")) updated.email = val;
+                      else if (lk.includes("country")) updated.country = val;
+                      else if (lk.includes("location") || lk.includes("city")) updated.location = val;
+                      else if (lk.includes("address")) updated.address = val;
+                      else if (lk.includes("vibhag")) updated.vibhag = val;
+                      else if (lk.includes("event code") || lk.includes("event")) updated.eventCode = val;
+                      else if (lk.includes("program") || lk.includes("purpose")) { updated.program = val; updated.purpose = val; }
+                    });
+
+                    if (r.customFormData || activeDonateForm) {
+                      updated.customFormData = nextCustom;
+                    }
+
+                    if (editDraft.regenPdf) {
+                      try {
+                        const blob = await generateReceiptPDF(updated, C, "blob");
+                        if (blob) {
+                          const safeId = (updated.receiptNo || updated.id).replace(/\//g, "-");
+                          const file = new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" });
+                          const url = await fbUploadPublicFile(file, auth?.idToken, "donations");
+                          if (url) updated.receiptUrl = url;
+                        }
+                      } catch (errPdf) {
+                        console.warn("Could not re-upload receipt PDF after edit:", errPdf);
+                      }
+                    }
+
+                    const targetId = r._docId || r.id;
+                    await fbUpdateDonation(targetId, updated, auth?.idToken);
+                    setData(prev => prev.map(x => (x._docId && x._docId === r._docId) || (!x._docId && x.id === r.id) ? updated : x));
+                    setEditingDonation(null);
+                    setEditDraft(null);
+                    alert("Transaction updated successfully!");
+                  } catch (err) {
+                    console.error(err);
+                    alert("Failed to update transaction: " + (err.message || err));
+                  } finally {
+                    setSavingEdit(false);
+                  }
+                }}
+                style={{padding:"9px 20px", borderRadius:8, fontWeight:700, fontSize:".84rem", opacity:savingEdit?0.7:1}}
+              >
+                {savingEdit ? "Saving..." : "💾 Save Changes"}
+              </button>
             </div>
           </div>
         </div>
