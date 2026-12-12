@@ -8024,13 +8024,11 @@ export const generateReceiptPDF = async (r, C, action="download") => {
       doc.setFontSize(baseFontSize * sizeMultiplier);
       const px = (map[key].x / 100) * img.width;
       const py = (map[key].y / 100) * img.height;
-      let lines = text;
-      if (maxWidthRatio) {
-        const maxWidthPx = img.width * maxWidthRatio;
-        lines = doc.splitTextToSize(text, maxWidthPx);
-      }
+      const availableWidthPx = Math.max(40, img.width - px - 12);
+      const targetMaxWidthPx = maxWidthRatio ? Math.min(img.width * maxWidthRatio, availableWidthPx) : availableWidthPx;
+      const lines = doc.splitTextToSize(String(text), targetMaxWidthPx);
       
-      doc.text(lines, px, py, { align: 'center' });
+      doc.text(lines, px, py, { align: 'left', baseline: 'middle' });
     };
 
     drawText("donorName", r.name || "Donor", 1.15);
@@ -8142,8 +8140,8 @@ function TemplateMapper({ imgUrl, mapData, fontSize, onChange }) {
           <div
             key={key} onPointerDown={(e) => handlePointerDown(e, key)}
             style={{
-              position: "absolute", left: `${pos.x}%`, top: `${pos.y}%`, transform: "translate(-50%, -50%)",
-              background: dragging === key ? "var(--sf)" : "rgba(13, 75, 94, 0.85)", color: "white", padding: "4px 8px", borderRadius: 4,
+              position: "absolute", left: `${pos.x}%`, top: `${pos.y}%`, transform: "translate(0%, -50%)",
+              background: dragging === key ? "var(--sf)" : "rgba(13, 75, 94, 0.85)", color: "white", padding: "4px 8px", borderRadius: 4, borderLeft: "3px solid #FDBA74",
               fontSize: "12px", fontWeight: 700, cursor: dragging === key ? "grabbing" : "grab", userSelect: "none", whiteSpace: "nowrap", zIndex: dragging === key ? 10 : 1
             }}
           >
