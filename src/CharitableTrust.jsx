@@ -271,8 +271,11 @@ export const resolveMasterDataOptions = (optionsInput, masterTables = []) => {
   return String(optionsInput).split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
 };
 
-export const getMasterDataAutoPopulate = (optsString, selectedValue, config) => {
+export const getMasterDataAutoPopulate = (optsString, selectedValue, config, fieldConfig = null) => {
   if (!optsString || typeof optsString !== 'string' || !optsString.startsWith("@master:")) return {};
+  if (fieldConfig?.extractMode === "dropdown_only") return {};
+  if (Array.isArray(fieldConfig?.extractColumns) && fieldConfig.extractColumns.length === 0) return {};
+
   const parts = optsString.split(":");
   if (parts.length < 3) return {};
   const tableId = parts[1];
@@ -286,89 +289,168 @@ export const getMasterDataAutoPopulate = (optsString, selectedValue, config) => 
   );
   if (!table || !Array.isArray(table.rows)) return {};
   
-  const row = table.rows.find(r => {
+  const cleanSelected = String(selectedValue || "").replace(/\s*\*$/, "").trim().toUpperCase();
+  const row = cleanSelected ? table.rows.find(r => {
     if (!r) return false;
     const val = r[colName] !== undefined ? r[colName] : Object.entries(r).find(([k]) => k.trim().toLowerCase() === colName.trim().toLowerCase())?.[1];
-    return String(val || "").trim() === String(selectedValue || "").trim();
-  });
-  if (!row) return {};
-  
+    return String(val || "").trim().toUpperCase() === cleanSelected;
+  }) : null;
+
+  const allowedCols = Array.isArray(fieldConfig?.extractColumns) && fieldConfig.extractColumns.length > 0
+    ? fieldConfig.extractColumns
+    : null;
+
   const result = {};
+  if (!row) {
+    if (allowedCols) {
+      for (const c of allowedCols) result[c] = "";
+    }
+    return result;
+  }
+
   for (const [k, v] of Object.entries(row)) {
     if (k !== 'id' && k !== colName && k.trim().toLowerCase() !== colName.trim().toLowerCase()) {
-      result[k] = v;
+      if (!allowedCols || allowedCols.some(ac => ac.trim().toLowerCase() === k.trim().toLowerCase())) {
+        result[k] = v;
+      }
     }
   }
   return result;
 };
 
-const SearchableDropdown = ({ value, onChange, options, masterTables, placeholder, required, isError }) => {
+const SearchableDropdown = ({ value, onChange, options, masterTables, placeholder, required, isError, allowOther = false }) => {
   const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState(value || "");
+  const [otherSelected, setOtherSelected] = useState(false);
   const wrapperRef = useRef(null);
   
   const resolvedOptions = useMemo(() => {
     return resolveMasterDataOptions(options, masterTables);
   }, [options, masterTables]);
 
+  const rawVal = String(value || "");
+  const cleanVal = rawVal.replace(/\s*\*$/, "").trim();
+  const matchedOpt = (resolvedOptions || []).find(o => String(o).trim().toLowerCase() === cleanVal.toLowerCase()) || "";
+  const isInList = !cleanVal || Boolean(matchedOpt);
+  const showFreeBox = allowOther && (otherSelected || (!isInList && cleanVal !== ""));
+
+  const [search, setSearch] = useState(showFreeBox ? "Other" : (matchedOpt || rawVal));
+
   useEffect(() => {
-    setSearch(value || "");
-  }, [value]);
+    if (!allowOther && otherSelected) setOtherSelected(false);
+  }, [allowOther, otherSelected]);
+
+  useEffect(() => {
+    if (showFreeBox) {
+      setSearch("Other");
+    } else {
+      setSearch(matchedOpt || (!allowOther ? rawVal : ""));
+    }
+  }, [value, showFreeBox, matchedOpt, allowOther, rawVal]);
 
   useEffect(() => {
     function handleClickOutside(event) {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
         setOpen(false);
-        if (resolvedOptions && resolvedOptions.length > 0 && search && !resolvedOptions.includes(search)) {
-          setSearch(value || "");
-          if (value && !resolvedOptions.includes(value)) onChange("");
+        if (showFreeBox) {
+          setSearch("Other");
+          return;
+        }
+        if (resolvedOptions && resolvedOptions.length > 0 && search && !resolvedOptions.some(o => String(o).toLowerCase() === String(search).toLowerCase())) {
+          setSearch(matchedOpt || "");
+          if (value && !matchedOpt && !allowOther) onChange("");
         }
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [search, resolvedOptions, value, onChange]);
+  }, [search, resolvedOptions, value, onChange, showFreeBox, matchedOpt, allowOther]);
 
-  const filtered = (resolvedOptions || []).filter(o => o && String(o).toLowerCase().includes(String(search || "").toLowerCase()));
+  const searchLower = String(search || "").trim().toLowerCase();
+  const filtered = (resolvedOptions || []).filter(o => {
+    if (!o) return false;
+    if (showFreeBox && searchLower === "other") return true;
+    return String(o).toLowerCase().includes(searchLower);
+  });
 
   return (
     <div ref={wrapperRef} style={{position: "relative", width: "100%"}}>
-      <input
-        required={required}
-        value={search}
-        onChange={e => { setSearch(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
-        placeholder={placeholder || "-- Select --"}
-        className="modern-input" 
-        style={{
-          paddingRight: 32,
-          border: isError ? "2px solid #EF4444" : undefined,
-          background: isError ? "#FFF5F5" : undefined,
-          boxShadow: isError ? "0 0 0 3px rgba(239, 68, 68, 0.2)" : undefined
-        }}
-      />
-      <div 
-        onClick={() => setOpen(!open)}
-        style={{position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", cursor:"pointer", color:"#64748B", fontSize:".7rem", padding:"6px", display:"flex", alignItems:"center", justifyContent:"center", background:"#F8FAFC", borderRadius:4}}
-      >▼</div>
-      {open && (
-        <div style={{position:"absolute", top:"100%", left:0, right:0, zIndex:1000, background:"white", border:"1px solid var(--bd)", borderRadius:8, maxHeight:200, overflowY:"auto", boxShadow:"0 4px 12px rgba(0,0,0,0.1)", marginTop:4}}>
-          {filtered.length === 0 ? <div style={{padding:"10px", color:"var(--mu)", fontSize:".9rem"}}>No matches</div> : null}
-          {filtered.map((opt, i) => (
-            <div
-              key={i}
-              onClick={() => {
-                setSearch(opt);
-                onChange(opt);
-                setOpen(false);
-              }}
-              style={{padding:"10px", cursor:"pointer", fontSize:".9rem", borderBottom: i < filtered.length-1 ? "1px solid #f0f0f0" : "none", color:"var(--dt)"}}
-              onMouseEnter={e => e.target.style.background="#f5f5f5"}
-              onMouseLeave={e => e.target.style.background="white"}
-            >
-              {opt}
-            </div>
-          ))}
+      <div style={{position: "relative", width: "100%"}}>
+        <input
+          required={required && !showFreeBox}
+          value={search}
+          onChange={e => {
+            if (showFreeBox) setOtherSelected(false);
+            setSearch(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          placeholder={placeholder || "-- Select --"}
+          className="modern-input" 
+          style={{
+            paddingRight: 32,
+            border: isError ? "2px solid #EF4444" : undefined,
+            background: isError ? "#FFF5F5" : undefined,
+            boxShadow: isError ? "0 0 0 3px rgba(239, 68, 68, 0.2)" : undefined
+          }}
+        />
+        <div 
+          onClick={() => setOpen(!open)}
+          style={{position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", cursor:"pointer", color:"#64748B", fontSize:".7rem", padding:"6px", display:"flex", alignItems:"center", justifyContent:"center", background:"#F8FAFC", borderRadius:4}}
+        >▼</div>
+        {open && (
+          <div style={{position:"absolute", top:"100%", left:0, right:0, zIndex:1000, background:"white", border:"1px solid var(--bd)", borderRadius:8, maxHeight:220, overflowY:"auto", boxShadow:"0 4px 12px rgba(0,0,0,0.1)", marginTop:4}}>
+            {filtered.length === 0 && !allowOther ? <div style={{padding:"10px", color:"var(--mu)", fontSize:".9rem"}}>No matches</div> : null}
+            {filtered.map((opt, i) => (
+              <div
+                key={i}
+                onClick={() => {
+                  setOtherSelected(false);
+                  setSearch(opt);
+                  onChange(opt);
+                  setOpen(false);
+                }}
+                style={{padding:"10px", cursor:"pointer", fontSize:".9rem", borderBottom: (i < filtered.length - 1 || allowOther) ? "1px solid #f0f0f0" : "none", color:"var(--dt)"}}
+                onMouseEnter={e => e.currentTarget.style.background="#f5f5f5"}
+                onMouseLeave={e => e.currentTarget.style.background="white"}
+              >
+                {opt}
+              </div>
+            ))}
+            {allowOther && (
+              <div
+                onClick={() => {
+                  setOtherSelected(true);
+                  setSearch("Other");
+                  onChange("");
+                  setOpen(false);
+                }}
+                style={{padding:"10px", cursor:"pointer", fontSize:".9rem", fontWeight:700, color:"#92400E", background:"#FFFBEB", borderTop:"1px solid #FDE68A"}}
+                onMouseEnter={e => e.currentTarget.style.background="#FEF3C7"}
+                onMouseLeave={e => e.currentTarget.style.background="#FFFBEB"}
+              >
+                Other (Type custom value...)
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {showFreeBox && (
+        <div style={{marginTop: 6}}>
+          <input
+            type="text"
+            required={required}
+            value={rawVal.replace(/\s*\*$/, "")}
+            onChange={e => onChange(e.target.value)}
+            placeholder="Type your custom value..."
+            className="modern-input"
+            style={{
+              border: isError ? "2px solid #EF4444" : "1.5px solid #D97706",
+              background: isError ? "#FFF5F5" : "#FFFDF5"
+            }}
+          />
+          <div style={{fontSize:".72rem", color:"#92400E", marginTop:3, fontWeight:600}}>
+            * Custom &quot;Other&quot; entry will be saved with a <strong>*</strong> mark
+          </div>
         </div>
       )}
     </div>
@@ -389,14 +471,16 @@ import html2canvas from "html2canvas";
 // ── FIREBASE CONFIG ───────────────────────────────────────────────────────────
 const getFB = () => {
   const winFb = typeof window !== "undefined" ? window.FIREBASE_CONFIG : null;
+  const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  const isMmpHost = host.includes("mmp-cwc");
   const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
   const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
   const envBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET;
 
-  // Protect MMP-CWC: override old vdiyagohilcharitable if set in Hostinger environment variables
-  const effectiveProjectId = (envProjectId && envProjectId !== "vdiyagohilcharitable") ? envProjectId : (winFb?.projectId || "mmp-cwc-new");
-  const effectiveApiKey = (envApiKey && !envApiKey.includes("D8S")) ? envApiKey : (winFb?.apiKey || "AIzaSyAGw3g8VS23FfLiOrXdk1QafdxMIlIC9VE");
-  const effectiveBucket = (envBucket && !envBucket.includes("vdiyagohil")) ? envBucket : (winFb?.bucket || "mmp-cwc-new.firebasestorage.app");
+  // Protect MMP-CWC only on mmp-cwc host: override old vdiyagohilcharitable if set in Hostinger environment variables
+  const effectiveProjectId = (envProjectId && (!isMmpHost || envProjectId !== "vdiyagohilcharitable")) ? envProjectId : (winFb?.projectId || "mmp-cwc-new");
+  const effectiveApiKey = (envApiKey && (!isMmpHost || !envApiKey.includes("D8S"))) ? envApiKey : (winFb?.apiKey || "AIzaSyAGw3g8VS23FfLiOrXdk1QafdxMIlIC9VE");
+  const effectiveBucket = (envBucket && (!isMmpHost || !envBucket.includes("vdiyagohil"))) ? envBucket : (winFb?.bucket || "mmp-cwc-new.firebasestorage.app");
 
   return {
     apiKey: effectiveApiKey?.trim() || "AIzaSyAGw3g8VS23FfLiOrXdk1QafdxMIlIC9VE",
@@ -582,6 +666,15 @@ export const DEFAULT_STORAGE_ROUTING = {
       mediaProvider: "hostinger",
       folderName: "Site_Branding",
       supportsDataToggle: false
+    },
+    matrimony: {
+      label: "Community Matrimony & Biodata",
+      desc: "Matrimony profiles, contact requests, fee settings & candidate photos",
+      icon: "💍",
+      dataProvider: "gdrive",
+      mediaProvider: "gdrive",
+      folderName: "Matrimony_Profiles",
+      supportsDataToggle: true
     }
   }
 };
@@ -1150,12 +1243,13 @@ export const migrateSingleFileUrl = async (url, targetProvider, sectionKey, idTo
   return newUrl;
 };
 
-// Route Database Collection Requests (registrations, donations, volunteers, contacts) between Hostinger & Google Drive
+// Route Database Collection Requests (registrations, donations, volunteers, contacts, matrimony) between Hostinger & Google Drive
 export const getCollectionSectionKey = (collection) => {
   const c = String(collection || "").toLowerCase();
   if (c === "registrations") return "registrations";
   if (c === "donations") return "donations";
   if (c === "volunteers" || c === "contacts") return "volunteers";
+  if (c === "matrimony") return "matrimony";
   return "registrations";
 };
 
@@ -1189,6 +1283,42 @@ export const storageDbFetch = async (collectionAndPath, options = {}, forceProvi
 
   const url = `${import.meta.env.VITE_API_BASE_URL || '/api.php'}/${collectionAndPath}`;
   return await fetch(url, options);
+};
+
+export const fbFetchMatrimonyStore = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`matrimony/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && (Array.isArray(doc.profiles) || doc.settings)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveMatrimonyStore = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "matrimony/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
 };
 
 const fbLoad = async () => {
@@ -2102,12 +2232,18 @@ const fbSubmitDonation = async (donationData, idToken, forceProvider = null) => 
     const errText = await res.text();
     throw new Error(`Donation save failed (${res.status}): ${errText}`);
   }
+  let docId = null;
+  try {
+    const created = await res.json();
+    if (created?.name) docId = created.name.split("/").pop();
+    else if (created?.id) docId = created.id;
+  } catch(e) {}
   try {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('donation_updated', { detail: donationData }));
     }
   } catch(e) {}
-  return true;
+  return docId || true;
 };
 
 const fbSubmitVolunteer = async (vData, forceProvider = null) => {
@@ -2449,7 +2585,7 @@ const DC = {
   about:{heading:"Rooted in Compassion, Driven by Purpose",headingGu:"કરુણામાં મૂળ, ઉદ્દેશ્ય દ્વારા ચાલિત",body1:"myCommunity was founded to create a dignified life for every individual regardless of caste, creed, or economic status. This is fallback data when Firebase is not connected.",body1Gu:"મારો સમુદાય દરેક વ્યક્તિ માટે સન્માનજનક જીવન બનાવવા માટે સ્થાપિત કરવામાં આવ્યો હતો.",body2:"Our work spans education, healthcare, and empowerment through community participation.",body2Gu:"અમારું કાર્ય શિક્ષણ, આરોગ્ય અને સશક્તિકરણ સુધી ફેલાયેલું છે.",points:["Transparent Governance","Community-Led Programs","Annual Public Audit","Zero Admin Fee Policy"],yearsLabel:"Years of Service",cta:"Read Our Story"},
   programs:[{icon:"📚",title:"Education for All",sub:"Scholarships and learning centers for underprivileged children",details:"### Our Mission\nOur Education for All initiative focuses on providing quality education to children from marginalized communities. \n\n### What We Do\n- **Evening Centers**: We run evening learning centers for over 500 children.\n- **Scholarships**: We offer merit-based scholarships to help students pursue higher education.\n- **Free Supplies**: Distribute free school supplies, uniforms, and textbooks.\n\n> *\"Education is the most powerful weapon which you can use to change the world.\"*",color:"#FFF4EC",border:"#FDDBB8"},{icon:"🏥",title:"Health and Wellness",sub:"Free medical camps, medicines and health awareness drives",details:"### Healthcare for Everyone\nWe organize monthly free medical camps in rural areas, offering:\n\n1. General physical checkups\n2. Eye and dental exams\n3. Free basic medicines\n\nOur health awareness drives educate communities on hygiene, nutrition, and preventative care.",color:"#E8F4F8",border:"#B8D8E8"},{icon:"🌾",title:"Livelihood Support",sub:"Skill development and micro-finance for rural communities",details:"### Economic Independence\nTo foster economic independence, we provide skill development workshops in:\n- **Tailoring & Sewing**\n- **Computer Literacy**\n- **Basic Mechanics**\n\nWe also offer micro-finance support to help families start small sustainable businesses.",color:"#EDFAF1",border:"#B8E8CC"},{icon:"🤝",title:"Women Empowerment",sub:"Self-help groups, vocational training and legal aid",details:"### Empowering Women\nOur Women Empowerment programs create **self-help groups** where women can save and invest together.\n\nWe offer specialized vocational training and free legal aid to ensure women are aware of and can protect their rights.",color:"#F9F0FF",border:"#D8B8E8"},{icon:"🌊",title:"Disaster Relief",sub:"Rapid response support for flood and earthquake victims",details:"### Emergency Response\nIn times of natural calamities, our rapid response teams distribute:\n- Emergency ration kits\n- Clean drinking water\n- Temporary shelter materials\n\nWe work closely with local authorities to ensure aid reaches the most affected areas quickly.",color:"#FEF9EC",border:"#F5E8B8"},{icon:"🌱",title:"Environment",sub:"Tree plantation drives and clean water initiatives",details:"### A Greener Future\nCommitted to a greener future, we conduct regular **tree plantation drives** and maintain them with community support.\n\nWe also install water purification systems in schools and villages to ensure access to safe drinking water.",color:"#EDFAF1",border:"#B8E8CC"}],
   events:[{date:"Jun 15",month:"2025",title:"Annual Blood Donation Camp",location:"Ahmedabad Community Hall",tag:"Health",color:"#E8F4F8"},{date:"Jul 04",month:"2025",title:"Monsoon Tree Plantation Drive",location:"Sabarmati Riverfront",tag:"Environment",color:"#EDFAF1"},{date:"Aug 20",month:"2025",title:"Scholarship Distribution Ceremony",location:"Sardar Patel Hall, Surat",tag:"Education",color:"#FFF4EC"},{date:"Sep 10",month:"2025",title:"Womens Skill Fair 2025",location:"Vadodara Exhibition Ground",tag:"Empowerment",color:"#F9F0FF"}],
-  donate:{heading:"Your Donation Changes Lives",subtext:"100% of donations go directly to programs. Tax exemption under 80G available.",note:"Secured by Razorpay - 256-bit SSL encryption - 80G receipt auto-generated",recurringLabel:"Monthly Recurring Donation",recurringNote:"Auto-deducted each month. Cancel anytime.",razorpayKey:"rzp_test_YourRazorpayKeyHere",programs:["General","Education","Healthcare","Women","Environment","Relief"]},
+  donate:{heading:"Your Donation Changes Lives",subtext:"100% of donations go directly to programs. Tax exemption under 80G available.",note:"Secured payments - 80G receipt issued upon verification",recurringLabel:"Monthly Recurring Donation",recurringNote:"Auto-deducted each month. Cancel anytime.",paymentMode:"both",razorpayKey:"rzp_test_YourRazorpayKeyHere",upiId:"",upiName:"",upiQrImage:"",upiNote:"Scan the QR code using any UPI app (GPay, PhonePe, Paytm, BHIM) or tap the UPI button below to pay directly.",programs:["General","Education","Healthcare","Women","Environment","Relief"]},
   contact:{volunteerHeading:"Become a Volunteer",volunteerSub:"Your time and skills can transform lives. Join 340+ active volunteers across Gujarat.",contactHeading:"Contact Us",volunteerOptions:["Education","Healthcare","Field Work","IT and Digital","Fundraising"],socials:["WhatsApp","Facebook","Instagram","YouTube"]},
   nav:[
     {label:"Home",      labelGu:"ઘર",           sectionId:"home",     icon:"🏠", visible:true},
@@ -2653,6 +2789,10 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                 {lang==="en" ? item.label : item.labelGu}
               </button>
             ))}
+            <button onClick={()=>{window.location.hash="#/matrimony"}}
+              style={{background:"#FFF4EC",border:"1px solid #FDBA74",cursor:"pointer",padding:"6px 11px",fontSize:".82rem",fontWeight:700,color:"#C2410C",borderRadius:6,transition:"all .2s",whiteSpace:"nowrap",marginLeft:4}}>
+              💍 {lang==="en" ? "Matrimony" : "લગ્ન પરિચય"}
+            </button>
           </div>
         )}
 
@@ -2709,6 +2849,11 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                   {lang==="en" ? item.label : item.labelGu}
                 </button>
               ))}
+              <button onClick={()=>{setDrawer(false);window.location.hash="#/matrimony"}}
+                style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"12px 14px",background:"#FFF4EC",border:"1px solid #FDBA74",borderRadius:10,cursor:"pointer",fontSize:".92rem",fontWeight:700,color:"#C2410C",marginTop:6,textAlign:"left"}}>
+                <span>💍</span>
+                {lang==="en" ? "Matrimony Portal" : "લગ્ન પરિચય પોર્ટલ"}
+              </button>
             </div>
 
             {/* Bottom action buttons */}
@@ -3065,46 +3210,141 @@ function About({ C, lang }) {
 
 // ── DONATION ──────────────────────────────────────────────────────────────────
 function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
-  const [amt, setAmt] = useState(1100); const [cAmt, setCamt] = useState(""); const [prog, setProg] = useState(""); const [progErr, setProgErr] = useState(false);
-  const [rec, setRec] = useState(false); const [step, setStep] = useState(1); 
+  const d = C.donate || {};
+  const programsList = (Array.isArray(d.programs) && d.programs.length > 0)
+    ? d.programs
+    : ["General","Education","Healthcare","Women","Environment","Relief"];
+
+  const configuredMode = d.paymentMode || ((d.upiId || d.upiQrImage) ? "manual" : "razorpay");
+  const allowManual = configuredMode === "manual" || configuredMode === "both";
+  const allowRazorpay = configuredMode === "razorpay" || configuredMode === "both";
+  const hasUpiId = Boolean((d.upiId || "").trim());
+  const hasUploadedQr = Boolean((d.upiQrImage || "").trim());
+
+  const [payMethod, setPayMethod] = useState(() => {
+    if (configuredMode === "manual") return "manual";
+    if (configuredMode === "razorpay") return "razorpay";
+    return (hasUpiId || hasUploadedQr) ? "manual" : "razorpay";
+  });
+
+  useEffect(() => {
+    if (configuredMode === "manual") setPayMethod("manual");
+    else if (configuredMode === "razorpay") setPayMethod("razorpay");
+  }, [configuredMode]);
+
+  const [amt, setAmt] = useState(1100);
+  const [cAmt, setCamt] = useState("");
+  const [prog, setProg] = useState(programsList[0] || "General");
+  const [rec, setRec] = useState(false);
+  const [step, setStep] = useState(1); // 1: Form + Amount, 2: UPI/QR Scanner Screen, 3: Thank You
   const [showPaymentPopup, setShowPaymentPopup] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formErr, setFormErr] = useState("");
+  const [savedDonation, setSavedDonation] = useState(null);
+  const [savedDocId, setSavedDocId] = useState(null);
+  const [utrInput, setUtrInput] = useState("");
+  const [savingUtr, setSavingUtr] = useState(false);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [qrView, setQrView] = useState("uploaded"); // "uploaded" | "dynamic"
+
   const [form, setForm] = useState({
     name: globalProfile?.name || globalProfile?.['Full Name'] || globalProfile?.displayName || "",
     phone: globalProfile?.mobile || globalProfile?.['Mobile Number'] || "",
     email: globalProfile?.email || globalProfile?.['Email'] || "",
+    country: globalProfile?.country || globalProfile?.['Country'] || "India",
+    location: globalProfile?.location || globalProfile?.city || globalProfile?.['City'] || "",
+    address: globalProfile?.address || globalProfile?.['Address'] || "",
     pan: ""
   });
 
   useEffect(() => {
     if (globalProfile) {
       setForm(prev => ({
-        ...prev, 
+        ...prev,
         name: prev.name || globalProfile.name || globalProfile['Full Name'] || globalProfile.displayName || "",
         phone: prev.phone || globalProfile.mobile || globalProfile['Mobile Number'] || "",
-        email: prev.email || globalProfile.email || globalProfile['Email'] || ""
+        email: prev.email || globalProfile.email || globalProfile['Email'] || "",
+        country: prev.country || globalProfile.country || globalProfile['Country'] || "India",
+        location: prev.location || globalProfile.location || globalProfile.city || globalProfile['City'] || "",
+        address: prev.address || globalProfile.address || globalProfile['Address'] || ""
       }));
     }
   }, [globalProfile]);
-  const w = useW(); const mob = w<640; const presets = [500,1100,2100,5100,11000,25000];
-  const final = cAmt ? parseInt(cAmt)||0 : amt; const d = C.donate || {};
-  const go = async () => {
-    if (step === 1) {
-      if (!prog) {
-        setProgErr(true);
-        setTimeout(() => setProgErr(false), 5000);
-        return;
-      }
-      setProgErr(false);
-      if (!globalAuthToken) {
-        onShowUserLogin();
-        return;
-      }
-      return setStep(2);
-    }
-    if (!form.name || !form.phone || !form.email) return alert("Please fill all required fields");
-    
-    const rzpKey = C.donate?.razorpayKey || "rzp_test_DummyKeyForTest";
 
+  const w = useW();
+  const mob = w < 640;
+  const presets = [500, 1100, 2100, 5100, 11000, 25000];
+  const final = cAmt ? parseInt(cAmt, 10) || 0 : amt;
+
+  const cleanUpiId = (d.upiId || "").trim();
+  const upiPayeeName = (d.upiName || C.trust?.name || "Charitable Trust").trim();
+  const upiTxnNote = `Donation ${savedDonation?.id || ""} ${prog || "General"}`.trim();
+  const upiLink = cleanUpiId
+    ? `upi://pay?pa=${encodeURIComponent(cleanUpiId)}&pn=${encodeURIComponent(upiPayeeName)}&am=${final}&cu=INR&tn=${encodeURIComponent(upiTxnNote)}`
+    : "";
+
+  const validateForm = () => {
+    if (!final || final <= 0) return "Please enter a valid donation amount.";
+    if (!form.name.trim()) return "Please enter your Full Name.";
+    if (!form.phone.trim() || form.phone.replace(/\D/g, "").length < 7) return "Please enter a valid Mobile Number.";
+    if (!form.country.trim()) return "Please enter your Country.";
+    if (!form.location.trim()) return "Please enter your Location (City / Area).";
+    if (!form.address.trim()) return "Please enter your Address.";
+    if (payMethod === "razorpay" && !form.email.trim()) return "Please enter your Email Address for Razorpay receipt.";
+    return "";
+  };
+
+  const buildDonationPayload = (overrides = {}) => ({
+    name: form.name.trim(),
+    phone: form.phone.trim(),
+    email: form.email.trim(),
+    country: form.country.trim(),
+    location: form.location.trim(),
+    address: form.address.trim(),
+    pan: form.pan.trim().toUpperCase(),
+    amount: final,
+    program: prog || "General",
+    recurring: rec,
+    date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
+    submitterMob: globalProfile?.mobile || form.phone.trim(),
+    ...overrides
+  });
+
+  const handleSubmitForm = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const err = validateForm();
+    if (err) {
+      setFormErr(err);
+      return;
+    }
+    setFormErr("");
+
+    // ── MANUAL UPI / QR FLOW ──
+    if (payMethod === "manual") {
+      setSubmitting(true);
+      try {
+        const record = buildDonationPayload({
+          paymentMode: "Manual UPI",
+          upiId: cleanUpiId,
+          status: "Pending Verification"
+        });
+        const resDocId = await fbSubmitDonation(record, globalAuthToken);
+        setSavedDonation(record);
+        setSavedDocId(typeof resDocId === "string" ? resDocId : null);
+        setQrView(hasUploadedQr ? "uploaded" : "dynamic");
+        setStep(2);
+      } catch (errSave) {
+        console.error(errSave);
+        setFormErr("Unable to submit donation details right now. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // ── RAZORPAY FLOW ──
+    const rzpKey = d.razorpayKey || "rzp_test_DummyKeyForTest";
     if (rzpKey.startsWith("http")) {
       setShowPaymentPopup(true);
       return;
@@ -3112,29 +3352,23 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
 
     if (window.Razorpay) {
       const options = {
-        key: rzpKey, // Use key from CMS
-        amount: final * 100, 
+        key: rzpKey,
+        amount: final * 100,
         currency: "INR",
-        name: "Vidya Gohil Trust",
-        description: `Donation for ${prog}`,
+        name: C.trust?.name || "Charitable Trust",
+        description: `Donation for ${prog || "General"}`,
         handler: async function (response) {
           try {
-            await fbSubmitDonation({
-              name: form.name,
-              phone: form.phone,
-              email: form.email,
-              pan: form.pan,
-              amount: final,
-              program: prog,
+            const record = buildDonationPayload({
+              paymentMode: "Razorpay",
               status: "Pending",
-              date: new Date().toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'}),
-              id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
-              razorpay_payment_id: response.razorpay_payment_id,
-              submitterMob: auth?.mob || ""
+              razorpay_payment_id: response.razorpay_payment_id
             });
+            await fbSubmitDonation(record, globalAuthToken);
+            setSavedDonation(record);
             setStep(3);
-          } catch(e) {
-            console.error(e);
+          } catch (errSave) {
+            console.error(errSave);
             alert("Payment recorded by Razorpay, but failed to save in database.");
           }
         },
@@ -3142,107 +3376,513 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
         theme: { color: "#0D4B5E" }
       };
       const rzp1 = new window.Razorpay(options);
-      rzp1.on('payment.failed', function (response){
+      rzp1.on('payment.failed', function (response) {
         alert("Payment Failed: " + response.error.description);
       });
       rzp1.open();
     } else {
-      alert("Payment gateway not loaded. Please try again.");
+      alert("Payment gateway not loaded. Please try again or use Manual UPI.");
     }
   };
+
+  const handleConfirmManualPayment = async () => {
+    const trimmedUtr = utrInput.trim();
+    if (trimmedUtr && savedDonation) {
+      setSavingUtr(true);
+      try {
+        const updatedRecord = {
+          ...savedDonation,
+          utr: trimmedUtr,
+          razorpay_payment_id: trimmedUtr,
+          status: "Submitted (Awaiting Verification)"
+        };
+        if (savedDocId) {
+          await fbUpdateDonation(savedDocId, updatedRecord, globalAuthToken);
+        }
+        setSavedDonation(updatedRecord);
+      } catch (err) {
+        console.warn("Could not patch UTR onto donation record:", err);
+      } finally {
+        setSavingUtr(false);
+      }
+    }
+    setStep(3);
+  };
+
+  const handleCopyUpi = () => {
+    if (!cleanUpiId) return;
+    try {
+      navigator.clipboard.writeText(cleanUpiId);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2200);
+    } catch (e) {
+      window.prompt("Copy UPI ID:", cleanUpiId);
+    }
+  };
+
+  const resetDonation = () => {
+    setStep(1);
+    setSavedDonation(null);
+    setSavedDocId(null);
+    setUtrInput("");
+    setFormErr("");
+    setCamt("");
+    setForm({
+      name: globalProfile?.name || globalProfile?.['Full Name'] || globalProfile?.displayName || "",
+      phone: globalProfile?.mobile || globalProfile?.['Mobile Number'] || "",
+      email: globalProfile?.email || globalProfile?.['Email'] || "",
+      country: globalProfile?.country || globalProfile?.['Country'] || "India",
+      location: globalProfile?.location || globalProfile?.city || globalProfile?.['City'] || "",
+      address: globalProfile?.address || globalProfile?.['Address'] || "",
+      pan: ""
+    });
+  };
+
+  const stepLabels = payMethod === "manual"
+    ? ["Your Details & Amount", "Scan QR / Pay via UPI", "Done"]
+    : ["Your Details & Amount", "Complete Payment"];
+
   return (
-    <section id="donate" style={{padding:mob?"16px 16px":"20px 32px",background:"linear-gradient(135deg,#0D4B5E,#1A6B87)",position:"relative"}}>
-      <div style={{maxWidth:820,margin:"0 auto"}}>
-        <div style={{textAlign:"center",marginBottom:36}}>
+    <section id="donate" style={{padding:mob?"16px 16px":"24px 32px",background:"linear-gradient(135deg,#0D4B5E,#1A6B87)",position:"relative"}}>
+      <div style={{maxWidth:840,margin:"0 auto"}}>
+        <div style={{textAlign:"center",marginBottom:28}}>
           <span style={{color:"var(--sflt)",fontWeight:600,fontSize:".8rem",letterSpacing:2,textTransform:"uppercase"}}>Make a Difference</span>
           <h2 style={{fontFamily:"'Playfair Display',serif",fontSize:mob?"1.6rem":"2.1rem",color:"white",marginTop:8,fontWeight:700}}>{d.heading}</h2>
-          <p style={{color:"rgba(255,255,255,.7)",marginTop:8,fontSize:".9rem"}}>{d.subtext}</p>
+          <p style={{color:"rgba(255,255,255,.75)",marginTop:8,fontSize:".9rem"}}>{d.subtext}</p>
         </div>
-        <div style={{background:"white",borderRadius:20,padding:mob?"24px 18px":"36px 40px",boxShadow:"0 32px 80px rgba(0,0,0,.2)"}}>
-          {step===3 ? (
-            <div style={{textAlign:"center",padding:"32px 16px"}}>
-              <div style={{fontSize:"3.5rem",marginBottom:16}}>🎉</div>
-              <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:"1.6rem",color:"var(--dt)",marginBottom:10}}>Thank You, {form.name||"Donor"}!</h3>
-              <p style={{color:"var(--tm2)",marginBottom:6}}>Your donation of <strong style={{color:"var(--sf)"}}>Rs.{final.toLocaleString()}</strong> has been received.</p>
-              <p style={{color:"var(--tm2)",fontSize:".85rem",marginBottom:22}}>An 80G receipt will be emailed within 24 hours.</p>
+
+        <div style={{background:"white",borderRadius:20,padding:mob?"22px 16px":"34px 38px",boxShadow:"0 32px 80px rgba(0,0,0,.22)"}}>
+          {step === 3 ? (
+            <div style={{textAlign:"center",padding:"28px 12px"}}>
+              <div style={{fontSize:"3.5rem",marginBottom:14}}>🎉</div>
+              <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:"1.6rem",color:"var(--dt)",marginBottom:10}}>Thank You, {form.name || "Donor"}!</h3>
+              <p style={{color:"var(--tm2)",marginBottom:6}}>
+                Your donation of <strong style={{color:"var(--sf)"}}>Rs.{final.toLocaleString()}</strong> has been recorded.
+              </p>
+              {savedDonation?.id && (
+                <p style={{color:"var(--dt)",fontSize:".86rem",fontWeight:600,marginBottom:6}}>
+                  Reference ID: <span style={{fontFamily:"monospace",background:"var(--tl)",padding:"2px 8px",borderRadius:6}}>{savedDonation.id}</span>
+                  {savedDonation.utr ? <> · UTR: <span style={{fontFamily:"monospace"}}>{savedDonation.utr}</span></> : null}
+                </p>
+              )}
+              <p style={{color:"var(--mu)",fontSize:".84rem",marginBottom:22}}>
+                {payMethod === "manual"
+                  ? "Our team will verify your UPI payment and issue your 80G donation receipt shortly."
+                  : "An 80G receipt will be issued within 24 hours."}
+              </p>
               <div style={{display:"flex",gap:10,justifyContent:"center",flexWrap:"wrap"}}>
-                <button className="bs" style={{padding:"10px 20px",borderRadius:8}} onClick={()=>{setStep(1);setForm({name:"",phone:"",email:"",pan:""});setCamt("");}}>Donate Again</button>
-                <button style={{padding:"10px 20px",borderRadius:8,background:"var(--tl)",border:"none",color:"var(--dt)",fontWeight:600,cursor:"pointer"}}>Download Receipt</button>
+                <button className="bs" style={{padding:"11px 22px",borderRadius:10}} onClick={resetDonation}>Donate Again</button>
               </div>
             </div>
           ) : (
             <>
-              <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:16,marginBottom:28}}>
-                {["Choose Amount","Your Details"].map((s,i)=>(
-                  <div key={s} style={{display:"flex",alignItems:"center",gap:8}}>
-                    <div style={{width:26,height:26,borderRadius:"50%",background:step>i?"var(--sf)":step===i+1?"var(--dt)":"var(--bd)",color:"white",display:"flex",alignItems:"center",justifyContent:"center",fontSize:".78rem",fontWeight:700,transition:"all .3s"}}>{step>i+1?"✓":i+1}</div>
-                    <span style={{fontSize:".82rem",fontWeight:step===i+1?600:400,color:step===i+1?"var(--dt)":"var(--mu)"}}>{s}</span>
-                    {i<1 && <span style={{color:"var(--bd)"}}>---</span>}
-                  </div>
-                ))}
+              {/* Step Indicator */}
+              <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:mob?8:14,marginBottom:22,flexWrap:"wrap"}}>
+                {stepLabels.map((s, i) => {
+                  const active = step === i + 1;
+                  const done = step > i + 1;
+                  return (
+                    <div key={s} style={{display:"flex",alignItems:"center",gap:7}}>
+                      <div style={{width:25,height:25,borderRadius:"50%",background:done?"#16A34A":active?"var(--sf)":"var(--bd)",color:"white",display:"flex",alignItems:"center",justifyContent:"center",fontSize:".75rem",fontWeight:700,transition:"all .3s"}}>
+                        {done ? "✓" : i + 1}
+                      </div>
+                      <span style={{fontSize:".8rem",fontWeight:active?700:500,color:active?"var(--dt)":"var(--mu)"}}>{s}</span>
+                      {i < stepLabels.length - 1 && <span style={{color:"var(--bd)"}}>—</span>}
+                    </div>
+                  );
+                })}
               </div>
-              {step===1 && <>
-                {progErr && (
-                  <div style={{animation:"shake 0.4s ease-in-out, fadeUp 0.3s ease-out",background:"#FEF0EF",border:"1.5px solid #F5B8B8",borderRadius:12,padding:"14px 18px",marginBottom:20,display:"flex",alignItems:"center",gap:14,color:"#C0392B",boxShadow:"0 8px 24px rgba(192,57,43,.15)"}}>
-                    <span style={{fontSize:"1.6rem",animation:"float 2s ease-in-out infinite"}}>🎯</span>
-                    <div>
-                      <div style={{fontWeight:800,fontSize:".95rem",letterSpacing:.5,textTransform:"uppercase"}}>Purpose Required</div>
-                      <div style={{fontSize:".82rem",marginTop:3,fontWeight:500,opacity:0.9}}>Please select a program below to direct your donation (e.g. Education / Health / Women etc).</div>
+
+              {/* Payment Method Switcher (when Admin enables "both") */}
+              {step === 1 && allowManual && allowRazorpay && (
+                <div style={{display:"flex",justifyContent:"center",marginBottom:22}}>
+                  <div style={{display:"inline-flex",background:"#F1F5F9",padding:4,borderRadius:12,border:"1px solid #E2E8F0",gap:4,flexWrap:"wrap"}}>
+                    <button
+                      type="button"
+                      onClick={() => { setPayMethod("manual"); setFormErr(""); }}
+                      style={{
+                        padding:"8px 16px",
+                        borderRadius:9,
+                        border:"none",
+                        background:payMethod==="manual"?"var(--dt)":"transparent",
+                        color:payMethod==="manual"?"white":"var(--dt)",
+                        fontWeight:700,
+                        fontSize:".82rem",
+                        cursor:"pointer",
+                        fontFamily:"inherit",
+                        transition:"all .2s"
+                      }}
+                    >
+                      📱 UPI / QR Scanner
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setPayMethod("razorpay"); setFormErr(""); }}
+                      style={{
+                        padding:"8px 16px",
+                        borderRadius:9,
+                        border:"none",
+                        background:payMethod==="razorpay"?"var(--dt)":"transparent",
+                        color:payMethod==="razorpay"?"white":"var(--dt)",
+                        fontWeight:700,
+                        fontSize:".82rem",
+                        cursor:"pointer",
+                        fontFamily:"inherit",
+                        transition:"all .2s"
+                      }}
+                    >
+                      💳 Razorpay (Card / NetBanking)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ── STEP 1: DONOR DETAILS & AMOUNT FORM ── */}
+              {step === 1 && (
+                <form onSubmit={handleSubmitForm}>
+                  {formErr && (
+                    <div style={{background:"#FEF0EF",border:"1.5px solid #F5B8B8",borderRadius:10,padding:"11px 14px",marginBottom:16,color:"#C0392B",fontSize:".84rem",fontWeight:600}}>
+                      ⚠️ {formErr}
+                    </div>
+                  )}
+
+                  {/* Program Selector */}
+                  <div style={{marginBottom:16}}>
+                    <label style={{fontSize:".8rem",fontWeight:700,color:"var(--dt)",marginBottom:7,display:"block"}}>Donate to Program</label>
+                    <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
+                      {programsList.map(p => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setProg(p)}
+                          style={{
+                            padding:"5px 13px",
+                            borderRadius:20,
+                            fontSize:".78rem",
+                            fontWeight:600,
+                            background:prog===p?"var(--dt)":"var(--tl)",
+                            color:prog===p?"white":"var(--dt)",
+                            border:`1px solid ${prog===p?"var(--dt)":"var(--bd)"}`,
+                            cursor:"pointer",
+                            transition:"all .2s"
+                          }}
+                        >
+                          {p}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                )}
-                <div style={{marginBottom:18}}>
-                  <label style={{fontSize:".82rem",fontWeight:600,color:progErr?"#C0392B":"var(--tx)",marginBottom:8,display:"block",transition:"color .3s"}}>Donate to Program</label>
-                  <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
-                    {(C.donate.programs || ["General","Education","Healthcare","Women","Environment","Relief"]).map(p=><button key={p} type="button" onClick={()=>{setProg(p);setProgErr(false);}} style={{padding:"5px 12px",borderRadius:20,fontSize:".78rem",fontWeight:500,background:prog===p?"var(--dt)":"var(--tl)",color:prog===p?"white":"var(--dt)",border:`1px solid ${prog===p?"var(--dt)":progErr?"#F5B8B8":"var(--bd)"}`,cursor:"pointer",transition:"all .2s"}}>{p}</button>)}
+
+                  {/* Donor Details Grid */}
+                  <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:12,marginBottom:16}}>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Enter your full name"
+                        value={form.name}
+                        onChange={e => setForm({...form, name: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                      />
+                    </div>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Mobile Number *</label>
+                      <input
+                        type="tel"
+                        required
+                        placeholder="e.g. 9876543210"
+                        value={form.phone}
+                        onChange={e => setForm({...form, phone: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                      />
+                    </div>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Country *</label>
+                      <input
+                        type="text"
+                        required
+                        list="donate-countries-list"
+                        placeholder="e.g. India"
+                        value={form.country}
+                        onChange={e => setForm({...form, country: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                      />
+                      <datalist id="donate-countries-list">
+                        <option value="India"/>
+                        <option value="United States"/>
+                        <option value="United Kingdom"/>
+                        <option value="Canada"/>
+                        <option value="Australia"/>
+                        <option value="United Arab Emirates"/>
+                        <option value="Singapore"/>
+                      </datalist>
+                    </div>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Location (City / State) *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Mumbai, Maharashtra"
+                        value={form.location}
+                        onChange={e => setForm({...form, location: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                      />
+                    </div>
+                    <div style={{gridColumn:"1/-1"}}>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Address *</label>
+                      <textarea
+                        required
+                        rows={2}
+                        placeholder="House/Flat No., Street, Area, PIN Code"
+                        value={form.address}
+                        onChange={e => setForm({...form, address: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",resize:"vertical"}}
+                      />
+                    </div>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                        Email Address {payMethod === "razorpay" ? "*" : "(Optional)"}
+                      </label>
+                      <input
+                        type="email"
+                        required={payMethod === "razorpay"}
+                        placeholder="For 80G receipt"
+                        value={form.email}
+                        onChange={e => setForm({...form, email: e.target.value})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                      />
+                    </div>
+                    <div>
+                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>PAN Number (Optional, for 80G)</label>
+                      <input
+                        type="text"
+                        placeholder="ABCDE1234F"
+                        value={form.pan}
+                        onChange={e => setForm({...form, pan: e.target.value.toUpperCase()})}
+                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",textTransform:"uppercase"}}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Amount Selection */}
+                  <div style={{marginBottom:14}}>
+                    <label style={{fontSize:".8rem",fontWeight:700,color:"var(--dt)",marginBottom:8,display:"block"}}>Select Donation Amount *</label>
+                    <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"repeat(3,1fr)",gap:8}}>
+                      {presets.map(a => (
+                        <div
+                          key={a}
+                          className={`ap ${!cAmt && amt === a ? "a" : ""}`}
+                          onClick={() => { setAmt(a); setCamt(""); }}
+                          style={{
+                            padding:"10px",
+                            textAlign:"center",
+                            fontSize:".88rem",
+                            fontWeight:600,
+                            border:`2px solid ${!cAmt && amt === a ? "var(--sf)" : "var(--bd)"}`,
+                            background:!cAmt && amt === a ? "#FFF4EC" : "white",
+                            color:!cAmt && amt === a ? "var(--sf)" : "var(--tx)",
+                            cursor:"pointer",
+                            borderRadius:10,
+                            transition:"all .2s"
+                          }}
+                        >
+                          Rs.{a.toLocaleString()}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{marginBottom:16}}>
+                    <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:6,display:"block"}}>Or Enter Custom Amount</label>
+                    <div style={{position:"relative"}}>
+                      <span style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--mu)",fontWeight:700}}>Rs.</span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={cAmt}
+                        onChange={e => setCamt(e.target.value)}
+                        placeholder="Enter custom amount"
+                        style={{width:"100%",padding:"10px 13px 10px 38px",borderRadius:10,border:"1.5px solid var(--bd)",fontSize:".92rem",fontFamily:"inherit"}}
+                      />
+                    </div>
+                  </div>
+
+                  {payMethod === "razorpay" && (
+                    <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:18,padding:"11px 14px",background:"var(--tl)",borderRadius:10,border:"1px solid #B8D8E8"}}>
+                      <div onClick={() => setRec(!rec)} style={{width:38,height:20,borderRadius:10,background:rec?"var(--sf)":"#ccc",position:"relative",cursor:"pointer",transition:"background .3s",flexShrink:0}}>
+                        <div style={{position:"absolute",top:2,left:rec?19:2,width:16,height:16,borderRadius:"50%",background:"white",transition:"left .3s"}}/>
+                      </div>
+                      <div>
+                        <div style={{fontSize:".84rem",fontWeight:600,color:"var(--dt)"}}>{d.recurringLabel}</div>
+                        <div style={{fontSize:".72rem",color:"var(--mu)"}}>{d.recurringNote}</div>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="bs"
+                    disabled={submitting}
+                    style={{width:"100%",padding:"14px",borderRadius:10,fontSize:mob?".9rem":".96rem",fontWeight:700,opacity:submitting?0.7:1}}
+                  >
+                    {submitting
+                      ? "Submitting Details..."
+                      : payMethod === "manual"
+                        ? `Submit & Proceed to Pay Rs.${final.toLocaleString()}`
+                        : `Pay Rs.${final.toLocaleString()} via Razorpay`}
+                  </button>
+                </form>
+              )}
+
+              {/* ── STEP 2: MANUAL UPI / QR SCANNER SCREEN ── */}
+              {step === 2 && payMethod === "manual" && (
+                <div>
+                  {/* Summary Strip */}
+                  <div style={{background:"var(--tl)",borderRadius:12,padding:"14px 16px",border:"1px solid #B8D8E8",marginBottom:20,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+                    <div>
+                      <div style={{fontSize:".76rem",color:"var(--tm2)"}}>Donor: <strong style={{color:"var(--dt)"}}>{form.name}</strong> ({form.location}, {form.country})</div>
+                      <div style={{fontSize:".75rem",color:"var(--mu)",marginTop:2}}>Program: <strong>{prog}</strong> · Ref: <strong style={{fontFamily:"monospace"}}>{savedDonation?.id}</strong></div>
+                    </div>
+                    <div style={{textAlign:"right"}}>
+                      <div style={{fontSize:".7rem",color:"var(--tm2)",textTransform:"uppercase",letterSpacing:.6}}>Amount to Pay</div>
+                      <div style={{fontSize:"1.35rem",fontWeight:800,color:"var(--sf)"}}>Rs.{final.toLocaleString()}</div>
+                    </div>
+                  </div>
+
+                  {/* QR Scanner Card */}
+                  <div style={{textAlign:"center",background:"#F8FAFC",border:"1.5px dashed #CBD5E1",borderRadius:16,padding:mob?"18px 12px":"24px 20px",marginBottom:18}}>
+                    {hasUploadedQr && hasUpiId && (
+                      <div style={{display:"inline-flex",background:"white",padding:3,borderRadius:8,border:"1px solid #E2E8F0",marginBottom:14,gap:4}}>
+                        <button
+                          type="button"
+                          onClick={() => setQrView("uploaded")}
+                          style={{padding:"5px 12px",borderRadius:6,border:"none",background:qrView==="uploaded"?"var(--dt)":"transparent",color:qrView==="uploaded"?"white":"var(--mu)",fontSize:".75rem",fontWeight:700,cursor:"pointer"}}
+                        >
+                          Trust QR Scanner
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQrView("dynamic")}
+                          style={{padding:"5px 12px",borderRadius:6,border:"none",background:qrView==="dynamic"?"var(--dt)":"transparent",color:qrView==="dynamic"?"white":"var(--mu)",fontSize:".75rem",fontWeight:700,cursor:"pointer"}}
+                        >
+                          Amount-Locked QR (Rs.{final.toLocaleString()})
+                        </button>
+                      </div>
+                    )}
+
+                    {qrView === "uploaded" && hasUploadedQr ? (
+                      <div>
+                        <img
+                          src={resolveMediaUrl(d.upiQrImage, C)}
+                          alt="Scan QR Code to Donate"
+                          style={{maxWidth:250,width:"100%",maxHeight:280,objectFit:"contain",borderRadius:12,border:"2px solid white",boxShadow:"0 8px 24px rgba(0,0,0,.1)",background:"white",padding:8}}
+                        />
+                        <div style={{fontSize:".8rem",color:"var(--dt)",fontWeight:600,marginTop:10}}>
+                          Scan with GPay, PhonePe, Paytm, or BHIM UPI
+                        </div>
+                      </div>
+                    ) : hasUpiId ? (
+                      <div>
+                        <div style={{display:"inline-block",background:"white",padding:14,borderRadius:14,boxShadow:"0 8px 24px rgba(0,0,0,.08)",border:"1px solid #E2E8F0"}}>
+                          <QRCodeCanvas value={upiLink} size={215} level="H" includeMargin={false}/>
+                        </div>
+                        <div style={{fontSize:".8rem",color:"var(--dt)",fontWeight:600,marginTop:10}}>
+                          Scan with any UPI App — Amount <strong>Rs.{final.toLocaleString()}</strong> is pre-filled
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{padding:"16px",color:"#B45309",fontSize:".86rem"}}>
+                        ⚠️ UPI QR Scanner or UPI ID has not been configured by the administrator yet. Please contact the trust office.
+                      </div>
+                    )}
+
+                    {d.upiNote && (
+                      <p style={{fontSize:".78rem",color:"var(--mu)",marginTop:10,marginBottom:0,maxWidth:460,marginLeft:"auto",marginRight:"auto",lineHeight:1.5}}>
+                        {d.upiNote}
+                      </p>
+                    )}
+
+                    {/* Direct UPI Deep Link + Copy UPI ID */}
+                    {hasUpiId && (
+                      <div style={{marginTop:18,display:"flex",flexDirection:"column",alignItems:"center",gap:10}}>
+                        <a
+                          href={upiLink}
+                          style={{
+                            display:"inline-flex",
+                            alignItems:"center",
+                            justifyContent:"center",
+                            gap:8,
+                            width:"100%",
+                            maxWidth:360,
+                            padding:"13px 20px",
+                            borderRadius:12,
+                            background:"linear-gradient(135deg,#16A34A,#15803D)",
+                            color:"white",
+                            fontWeight:700,
+                            fontSize:".92rem",
+                            textDecoration:"none",
+                            boxShadow:"0 8px 20px rgba(22,163,74,.28)"
+                          }}
+                        >
+                          <span>📲</span> Pay Rs.{final.toLocaleString()} via UPI App (GPay / BHIM / PhonePe)
+                        </a>
+
+                        <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"white",border:"1px solid #CBD5E1",borderRadius:10,padding:"7px 12px",fontSize:".82rem",flexWrap:"wrap",justifyContent:"center"}}>
+                          <span style={{color:"var(--mu)"}}>UPI ID:</span>
+                          <strong style={{fontFamily:"monospace",color:"var(--dt)",fontSize:".86rem"}}>{cleanUpiId}</strong>
+                          <button
+                            type="button"
+                            onClick={handleCopyUpi}
+                            style={{padding:"4px 10px",borderRadius:6,border:"none",background:copiedUpi?"#DCFCE7":"var(--tl)",color:copiedUpi?"#166534":"var(--dt)",fontWeight:700,fontSize:".74rem",cursor:"pointer"}}
+                          >
+                            {copiedUpi ? "✓ Copied" : "Copy"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Optional UTR Confirmation */}
+                  <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:12,padding:"14px 16px",marginBottom:16}}>
+                    <label style={{fontSize:".8rem",fontWeight:700,color:"#92400E",display:"block",marginBottom:6}}>
+                      Already Paid? Enter UTR / UPI Transaction ID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 412345678901 (helps us verify & issue 80G receipt faster)"
+                      value={utrInput}
+                      onChange={e => setUtrInput(e.target.value)}
+                      style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid #FCD34D",background:"white",fontSize:".86rem",fontFamily:"inherit"}}
+                    />
+                  </div>
+
+                  <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      style={{padding:"12px 18px",borderRadius:10,border:"2px solid var(--bd)",background:"white",cursor:"pointer",fontWeight:600,color:"var(--mu)",flexShrink:0}}
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      className="bs"
+                      disabled={savingUtr}
+                      onClick={handleConfirmManualPayment}
+                      style={{flex:1,padding:"13px",borderRadius:10,fontSize:mob?".88rem":".95rem",fontWeight:700}}
+                    >
+                      {savingUtr ? "Saving Confirmation..." : "✓ I Have Completed Payment"}
+                    </button>
                   </div>
                 </div>
-                <div style={{marginBottom:18}}>
-                  <label style={{fontSize:".82rem",fontWeight:600,color:"var(--tx)",marginBottom:10,display:"block"}}>Select Amount</label>
-                  <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"repeat(3,1fr)",gap:9}}>
-                    {presets.map(a=><div key={a} className={`ap ${!cAmt&&amt===a?"a":""}`} onClick={()=>{setAmt(a);setCamt("");}} style={{padding:"12px",textAlign:"center",fontSize:".9rem",fontWeight:500,border:`2px solid ${!cAmt&&amt===a?"var(--sf)":"var(--bd)"}`,background:!cAmt&&amt===a?"#FFF4EC":"white",color:!cAmt&&amt===a?"var(--sf)":"var(--tx)",cursor:"pointer",borderRadius:10,transition:"all .2s"}}>Rs.{a.toLocaleString()}</div>)}
-                  </div>
-                </div>
-                <div style={{marginBottom:18}}>
-                  <label style={{fontSize:".82rem",fontWeight:600,color:"var(--tx)",marginBottom:7,display:"block"}}>Or Enter Custom Amount</label>
-                  <div style={{position:"relative"}}>
-                    <span style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--mu)",fontWeight:600}}>Rs.</span>
-                    <input type="number" value={cAmt} onChange={e=>setCamt(e.target.value)} placeholder="Enter amount" style={{width:"100%",padding:"11px 13px 11px 36px",borderRadius:10,border:"2px solid var(--bd)",fontSize:".95rem",fontFamily:"inherit"}}/>
-                  </div>
-                </div>
-                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:22,padding:"12px 14px",background:"var(--tl)",borderRadius:10,border:"1px solid #B8D8E8"}}>
-                  <div onClick={()=>setRec(!rec)} style={{width:38,height:20,borderRadius:10,background:rec?"var(--sf)":"#ccc",position:"relative",cursor:"pointer",transition:"background .3s",flexShrink:0}}>
-                    <div style={{position:"absolute",top:2,left:rec?19:2,width:16,height:16,borderRadius:"50%",background:"white",transition:"left .3s"}}/>
-                  </div>
-                  <div>
-                    <div style={{fontSize:".85rem",fontWeight:600,color:"var(--dt)"}}>{d.recurringLabel}</div>
-                    <div style={{fontSize:".72rem",color:"var(--mu)"}}>{d.recurringNote}</div>
-                  </div>
-                </div>
-              </>}
-              {step===2 && <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:14}}>
-                {[{label:"Full Name *",key:"name",type:"text",span:false},{label:"Phone Number *",key:"phone",type:"tel",span:false},{label:"Email Address *",key:"email",type:"email",span:true},{label:"PAN Number (for 80G)",key:"pan",type:"text",span:false}].map(f=>(
-                  <div key={f.key} style={{gridColumn:f.span||mob?"1/-1":"auto"}}>
-                    <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:5,display:"block"}}>{f.label}</label>
-                    <input type={f.type} value={form[f.key]} onChange={e=>setForm({...form,[f.key]:e.target.value})} style={{width:"100%",padding:"10px 13px",borderRadius:8,border:"2px solid var(--bd)",fontSize:".875rem",fontFamily:"inherit"}}/>
-                  </div>
-                ))}
-                <div style={{gridColumn:"1/-1",background:"var(--tl)",borderRadius:12,padding:"14px",border:"1px solid #B8D8E8"}}>
-                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}><span style={{fontSize:".83rem",color:"var(--tm2)"}}>Program</span><span style={{fontWeight:600,color:"var(--dt)"}}>{prog}</span></div>
-                  <div style={{display:"flex",justifyContent:"space-between"}}><span style={{fontSize:".83rem",color:"var(--tm2)"}}>Amount</span><span style={{fontWeight:700,color:"var(--sf)",fontSize:"1.05rem"}}>Rs.{final.toLocaleString()}</span></div>
-                </div>
-              </div>}
-              <div style={{display:"flex",gap:10,marginTop:22}}>
-                {step===2 && <button onClick={()=>setStep(1)} style={{padding:"13px 18px",borderRadius:10,border:"2px solid var(--bd)",background:"white",cursor:"pointer",fontWeight:600,color:"var(--mu)",flexShrink:0}}>Back</button>}
-                <button className="bs" onClick={go} style={{flex:1,padding:"13px",borderRadius:10,fontSize:mob?".88rem":".95rem",fontWeight:700}}>
-                  {step===1?`Proceed - Rs.${final.toLocaleString()}`:`Pay Rs.${final.toLocaleString()} via Razorpay`}
-                </button>
-              </div>
-              <p style={{textAlign:"center",fontSize:".72rem",color:"var(--mu)",marginTop:10}}>{d.note}</p>
+              )}
+
+              <p style={{textAlign:"center",fontSize:".72rem",color:"var(--mu)",marginTop:12}}>{d.note}</p>
             </>
           )}
 
-          {/* ── PAYMENT POPUP MODAL ── */}
+          {/* ── PAYMENT POPUP MODAL (Razorpay Payment Page URL) ── */}
           {showPaymentPopup && (
             <div style={{position:"fixed",inset:0,background:"rgba(13,75,94,.8)",display:"flex",alignItems:"center",justifyContent:"center",padding:24,zIndex:9999,backdropFilter:"blur(6px)"}}>
               <div style={{background:"white",borderRadius:24,width:"100%",maxWidth:400,padding:"32px",boxShadow:"0 32px 80px rgba(0,0,0,.3)",textAlign:"center",position:"relative"}}>
@@ -3255,25 +3895,25 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                 <div style={{display:"flex",flexDirection:"column",gap:12}}>
                   <button onClick={async () => {
                     setShowPaymentPopup(false);
-                    const rzpKey = C.donate?.razorpayKey || "rzp_test_DummyKeyForTest";
+                    const rzpKey = d.razorpayKey || "rzp_test_DummyKeyForTest";
                     try {
-                      await fbSubmitDonation({
-                        name: form.name, phone: form.phone, email: form.email, pan: form.pan,
-                        amount: final, program: prog, status: "Pending (Payment Link)",
-                        date: new Date().toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'}),
-                        id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
+                      const record = buildDonationPayload({
+                        paymentMode: "Razorpay Link",
+                        status: "Pending (Payment Link)",
                         razorpay_payment_id: "Off-site Link"
                       });
+                      await fbSubmitDonation(record, globalAuthToken);
+                      setSavedDonation(record);
                       window.open(rzpKey, "_blank");
                       setStep(3);
-                    } catch(e) {
-                      console.error(e); alert("Failed to save record.");
+                    } catch (errSave) {
+                      console.error(errSave); alert("Failed to save record.");
                     }
                   }} style={{background:"var(--sf)",color:"white",border:"none",padding:"14px",borderRadius:12,fontWeight:700,fontSize:"1rem",cursor:"pointer",transition:"all .2s"}}>
                     Proceed to Payment
                   </button>
                   <button onClick={() => setShowPaymentPopup(false)} style={{background:"#F5F5F5",color:"var(--dt)",border:"none",padding:"14px",borderRadius:12,fontWeight:700,fontSize:"1rem",cursor:"pointer",transition:"all .2s"}}>
-                    Back to Home
+                    Back to Form
                   </button>
                 </div>
               </div>
@@ -3420,10 +4060,58 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [confirmationResult, setConfirmationResult] = useState(null);
+  const [directUid, setDirectUid] = useState("");
+  const otpEnabled = C?.authSettings?.otpEnabled === true;
 
   const handleSendOtp = async (e) => {
     e.preventDefault();
-    if (!mobile || mobile.length < 10) { setAuthError("Please enter a valid 10-digit mobile number"); return; }
+    const cleanNum = mobile.replace(/\D/g, '').slice(-10);
+    if (!mobile || cleanNum.length < 10) { setAuthError("Please enter a valid 10-digit mobile number"); return; }
+
+    if (!otpEnabled) {
+      setSubmitting(true); setAuthError("");
+      try {
+        const ccDigits = countryCode.replace(/\D/g, '') || "91";
+        const defaultUid = `mob_${ccDigits}${cleanNum}`;
+        const directToken = `direct_${defaultUid}`;
+        let targetUid = defaultUid;
+        let pData = await fbFetchUserProfile(defaultUid, directToken).catch(() => null);
+        if (!pData) {
+          const allUsers = await fbFetchAllUsers(directToken).catch(() => []);
+          const matched = allUsers.find(u => String(u.mobile || u['Mobile Number'] || "").replace(/\D/g, '').slice(-10) === cleanNum);
+          if (matched) {
+            targetUid = matched.id || defaultUid;
+            pData = matched;
+          }
+        }
+        setDirectUid(targetUid);
+        setAuthToken(directToken);
+        const fullMobile = `${countryCode} ${cleanNum}`;
+        if (pData && pData.name && pData.address) {
+          const mergedProfile = { ...pData, uid: targetUid, mobile: pData.mobile || fullMobile };
+          if (onPublicLogin) onPublicLogin(directToken, mergedProfile);
+          setAuthStep(1);
+          const newForm = { ...formData, "Submitted By": mergedProfile.name || fullMobile };
+          const formSpec = getForm(selectedEvent?.event?.formId);
+          formSpec.fields.forEach(f => {
+            const fKey = f.label?.trim() || "Field";
+            const kLow = fKey.toLowerCase();
+            if (f.type === 'tel' || kLow.includes('mobile') || kLow.includes('phone')) newForm[fKey] = mergedProfile.mobile || fullMobile;
+            if (kLow.includes('name') && !kLow.includes('event')) newForm[fKey] = mergedProfile.name || "";
+            if (kLow.includes('address')) newForm[fKey] = mergedProfile.address || "";
+            if (kLow.includes('gender') || kLow === 'sex') newForm[fKey] = mergedProfile.gender || "";
+          });
+          setFormData(newForm);
+        } else {
+          setAuthStep('complete_profile');
+        }
+      } catch (err) {
+        setAuthError(err?.message || "Failed to continue. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     
     if (!fbAuth) {
       try {
@@ -3463,7 +4151,21 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
       setAuthError("");
     } catch (error) {
       console.error(error);
-      setAuthError(error.message.includes("auth/billing-not-enabled") ? "SMS quota exceeded. Please contact admin." : error.message.includes("auth/invalid-phone-number") ? "Invalid phone number." : error.message);
+      try { window.recaptchaVerifierEvent?.clear(); } catch {}
+      window.recaptchaVerifierEvent = null;
+      const code = error?.code || "";
+      const msg = error?.message || "";
+      if (code === "auth/billing-not-enabled" || msg.includes("auth/billing-not-enabled")) {
+        setAuthError("SMS OTP is unavailable because Firebase billing (Blaze plan) is not enabled. Please contact admin.");
+      } else if (code === "auth/quota-exceeded" || msg.includes("auth/quota-exceeded")) {
+        setAuthError("SMS quota exceeded. Please try again later or contact admin.");
+      } else if (code === "auth/too-many-requests" || msg.includes("auth/too-many-requests")) {
+        setAuthError("Too many OTP attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/invalid-phone-number" || msg.includes("auth/invalid-phone-number")) {
+        setAuthError("Invalid phone number. Please check the country code and 10-digit number.");
+      } else {
+        setAuthError(msg || "Failed to send OTP. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -3519,14 +4221,15 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
         pUrl = await fbUploadPublicFile(regImageFile, authToken).catch(()=>"");
       }
       
-      const user = fbAuth.currentUser;
-      if (!user) throw new Error("Not authenticated");
+      const user = fbAuth?.currentUser;
+      const uid = user?.uid || directUid;
+      if (!uid) throw new Error("Not authenticated");
       
       const fullMobile = `${countryCode} ${mobile.replace(/\D/g, '').slice(-10)}`;
-      let profileData = { name: regName, address: regAddress, gender: regGender, mobile: fullMobile, photoUrl: pUrl };
+      let profileData = { uid, name: regName, address: regAddress, gender: regGender, mobile: fullMobile, photoUrl: pUrl };
       
-      await fbUpdateProfile(authToken, regName, pUrl).catch(()=>null);
-      await fbSaveUserProfile(user.uid, profileData, authToken).catch(()=>null);
+      if (user) await fbUpdateProfile(authToken, regName, pUrl).catch(()=>null);
+      await fbSaveUserProfile(uid, profileData, authToken).catch(()=>null);
       
       if (onPublicLogin) onPublicLogin(authToken, profileData);
       setAuthStep(1);
@@ -3677,6 +4380,32 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
     }
     
     // 3. MANDATORY DATABASE SUBMISSION (DO NOT PROCEED IF THIS FAILS!)
+    // Guarantee dependent/supporting Master Table columns are extracted & apply "*" mark to custom "Other" dropdown values
+    const finalFormData = { ...formData };
+    for (const f of formFields) {
+      if (f.type !== "dropdown") continue;
+      const fKey = (f.dataKey || f.label)?.trim();
+      if (!fKey) continue;
+      const rawVal = String(finalFormData[fKey] || "").trim();
+      if (!rawVal) continue;
+
+      // Auto-extract dependent/supporting columns from Master Table into transaction data
+      if (typeof f.options === "string" && f.options.startsWith("@master:")) {
+        const extracted = getMasterDataAutoPopulate(f.options, rawVal, C, f) || {};
+        Object.assign(finalFormData, extracted);
+      }
+
+      // Mark custom "Other" entries with "*" when allowOther is enabled
+      if (f.allowOther) {
+        const cleanVal = rawVal.replace(/\s*\*$/, "").trim();
+        const opts = resolveMasterDataOptions(f.options, C?.masterTables);
+        const inList = opts.some(o => String(o).trim().toLowerCase() === cleanVal.toLowerCase());
+        if (!inList && cleanVal) {
+          finalFormData[fKey] = `${cleanVal} *`;
+        }
+      }
+    }
+
     const initialLog = {
       timestamp: new Date().toISOString(),
       actor: "User",
@@ -3692,7 +4421,7 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
         eventTitle: selectedEvent.event.title,
         submitterMob: (globalProfile?.mobile || `${countryCode} ${mobile.replace(/\D/g, '').slice(-10)}`),
         formData: {
-          ...formData,
+          ...finalFormData,
           "Transaction ID": txId,
           transactionId: txId,
           logHistory: [initialLog]
@@ -3710,7 +4439,7 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
             eventTitle: selectedEvent.event.title,
             submitterMob: (globalProfile?.mobile || `${countryCode} ${mobile.replace(/\D/g, '').slice(-10)}`),
             formData: {
-              ...formData,
+              ...finalFormData,
               "Transaction ID": txId,
               transactionId: txId,
               logHistory: [initialLog]
@@ -3733,7 +4462,7 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
     // 4. Sanitize form values and send to Google Sheets / Webhook & WhatsApp
     try {
       const sanitizedFormData = {};
-      Object.entries(formData).forEach(([k, v]) => {
+      Object.entries(finalFormData).forEach(([k, v]) => {
         if (typeof v === 'string') {
           let cleanV = v.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
           if (cleanV.startsWith('+')) {
@@ -3880,7 +4609,7 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                 {authError && <div style={{background:"#FDECEA",color:"#C0392B",padding:"10px",borderRadius:8,fontSize:".8rem",fontWeight:600}}>{authError}</div>}
                 {!otpSent ? (
                   <button type="submit" className="bs" style={{padding:"12px",borderRadius:8,fontWeight:700,opacity:submitting?0.7:1}} disabled={submitting}>
-                    {submitting ? "Sending OTP..." : "Send OTP"}
+                    {submitting ? (otpEnabled ? "Sending OTP..." : "Continuing...") : (otpEnabled ? "Send OTP" : "Continue")}
                   </button>
                 ) : (
                   <div style={{display:"flex",flexDirection:"column",gap:12}}>
@@ -3982,8 +4711,9 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                           required={f.required} 
                           value={formData[fKey]||""} 
                           isError={isError}
+                          allowOther={Boolean(f.allowOther)}
                           onChange={val => {
-                            const autoPopulate = getMasterDataAutoPopulate(f.options, val, C) || {};
+                            const autoPopulate = getMasterDataAutoPopulate(f.options, val, C, f) || {};
                             setFormData(prev => ({...prev, [fKey]: val, ...autoPopulate}));
                             if (isError && val) setValidationErrors(prev => prev.filter(k => k !== fKey));
                           }} 
@@ -3991,6 +4721,18 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                           masterTables={C?.masterTables}
                           placeholder={f.placeholder || "-- Search & Select --"} 
                         />
+                        {f.showExtractedOnForm && formData[fKey] && typeof f.options === "string" && f.options.startsWith("@master:") && (() => {
+                          const autoPreview = getMasterDataAutoPopulate(f.options, formData[fKey], C, f) || {};
+                          const entries = Object.entries(autoPreview).filter(([, v]) => String(v || "").trim() !== "");
+                          if (!entries.length) return null;
+                          return (
+                            <div style={{marginTop:5, display:"flex", gap:8, flexWrap:"wrap", background:"#F0FDF4", border:"1px solid #BBF7D0", borderRadius:6, padding:"4px 8px", fontSize:".74rem", color:"#166534", fontWeight:600}}>
+                              {entries.map(([k, v]) => (
+                                <span key={k}>{k}: <strong>{v}</strong></span>
+                              ))}
+                            </div>
+                          );
+                        })()}
                         {f.placeholder && (
                           <div style={{fontSize:".74rem",color:"#64748B",marginTop:3,display:"flex",alignItems:"center",gap:4}}>
                             <span style={{color:"#3B82F6"}}>💡</span> {f.placeholder}
@@ -4476,7 +5218,7 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                         </div>
                       </div>
                       <button type="submit" className="bs" style={{width:"100%",padding:"12px",borderRadius:8,fontWeight:700,marginTop:8,opacity:submitting?0.7:1, fontSize:".9rem", boxShadow:"0 4px 14px rgba(0,0,0,0.15)", cursor:"pointer", border:"none", color:"white"}} disabled={submitting}>
-                        {submitting ? "Processing..." : "Send OTP"}
+                        {submitting ? "Processing..." : (otpEnabled ? "Send OTP" : "Continue")}
                       </button>
                     </form>
                     ) : (
@@ -4625,8 +5367,9 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                               required={f.required} 
                               value={formData[fKey]||""} 
                               isError={isError}
+                              allowOther={Boolean(f.allowOther)}
                               onChange={val => {
-                            const autoPopulate = getMasterDataAutoPopulate(f.options, val, C) || {};
+                            const autoPopulate = getMasterDataAutoPopulate(f.options, val, C, f) || {};
                             setFormData(prev => ({...prev, [fKey]: val, ...autoPopulate}));
                             if (isError && val) setValidationErrors(prev => prev.filter(k => k !== fKey));
                           }} 
@@ -4634,6 +5377,18 @@ function Events({ C, lang, globalAuthToken, globalProfile, onPublicLogin, forceS
                               masterTables={C?.masterTables}
                               placeholder={f.placeholder || "-- Search & Select --"} 
                             />
+                            {f.showExtractedOnForm && formData[fKey] && typeof f.options === "string" && f.options.startsWith("@master:") && (() => {
+                              const autoPreview = getMasterDataAutoPopulate(f.options, formData[fKey], C, f) || {};
+                              const entries = Object.entries(autoPreview).filter(([, v]) => String(v || "").trim() !== "");
+                              if (!entries.length) return null;
+                              return (
+                                <div style={{marginTop:5, display:"flex", gap:8, flexWrap:"wrap", background:"#F0FDF4", border:"1px solid #BBF7D0", borderRadius:6, padding:"4px 8px", fontSize:".74rem", color:"#166534", fontWeight:600}}>
+                                  {entries.map(([k, v]) => (
+                                    <span key={k}>{k}: <strong>{v}</strong></span>
+                                  ))}
+                                </div>
+                              );
+                            })()}
                             {f.placeholder && (
                               <div style={{fontSize:".74rem",color:"#64748B",marginTop:3,display:"flex",alignItems:"center",gap:4}}>
                                 <span style={{color:"#3B82F6"}}>💡</span> {f.placeholder}
@@ -7274,13 +8029,14 @@ export const generateReceiptPDF = async (r, C, action="download") => {
     drawText("receiptNo", displayReceiptNo, 1);
     drawText("pan", r.pan ? `PAN: ${r.pan.toUpperCase()}` : "", 1);
     drawText("purpose", `Towards ${r.program || "General"} purpose`, 1);
-    drawText("paymentMode", "Online Payment Transfer", 1);
+    drawText("paymentMode", r.paymentMode || "Online Payment Transfer", 1);
     
     const sysGenText = r.receiptNo 
       ? "This receipt is system generated." 
       : "Payment Under Verification. Official receipt pending.";
     drawText("systemGenerated", sysGenText, 0.7);
-    drawText("transactionId", r.razorpay_payment_id ? `TXN: ${r.razorpay_payment_id}` : "", 0.85);
+    const txnRef = r.utr || r.razorpay_payment_id;
+    drawText("transactionId", txnRef ? `TXN: ${txnRef}` : "", 0.85);
 
     if (action === "view") {
       return doc.output("bloburl");
@@ -9279,7 +10035,8 @@ const ANAV = [
   {id:"backup",icon:"💾",label:"Backup & Restore"},
   {id:"profile",icon:"👤",label:"My Profile"},
   {id:"meritlist",label:"Reports & Lists",icon:"📊"},
-  {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"}
+  {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"},
+  {id:"matrimony",label:"Matrimony Admin",icon:"💍"}
 ];
 
 const ADMIN_MANUAL_DATA = {
@@ -10683,13 +11440,15 @@ function AdminStorageRouting({ mob, C, setC, auth }) {
     const activeC = overrideC || C;
     setScanning(true);
     try {
-      const [regs, dons, vols, cons] = await Promise.all([
+      const [regs, dons, vols, cons, matStore] = await Promise.all([
         fbFetchRegistrations(auth?.idToken).catch(() => []),
         fbFetchDonations(auth?.idToken).catch(() => []),
         fbFetchVolunteers(auth?.idToken).catch(() => []),
-        fbFetchContacts(auth?.idToken).catch(() => [])
+        fbFetchContacts(auth?.idToken).catch(() => []),
+        fbFetchMatrimonyStore(auth?.idToken).catch(() => null)
       ]);
-      setCachedCollections({ registrations: regs, donations: dons, volunteers: vols, contacts: cons });
+      const matProfiles = Array.isArray(matStore?.profiles) ? matStore.profiles : [];
+      setCachedCollections({ registrations: regs, donations: dons, volunteers: vols, contacts: cons, matrimony: matProfiles });
 
       const countProviders = (itemList) => {
         const counts = { hostinger: 0, gdrive: 0, inlineOrLegacy: 0, total: 0, files: [] };
@@ -10776,6 +11535,11 @@ function AdminStorageRouting({ mob, C, setC, auth }) {
         activeC?.hero?.image ? { label: "Hero Image", url: activeC.hero.image } : null
       ].filter(Boolean);
 
+      // 10. Community Matrimony & Biodata
+      const matUrls = matProfiles
+        .filter(p => p?.photo)
+        .map(p => ({ label: `${p.profileId || "Profile"} (${p.surname || "Photo"})`, url: p.photo }));
+
       const nextInv = {
         registrations: { ...countProviders(regUrls), recordCount: regs.length },
         gallery:       { ...countProviders(galUrls), recordCount: (activeC?.galleryItems || []).length },
@@ -10785,7 +11549,8 @@ function AdminStorageRouting({ mob, C, setC, auth }) {
         achievements:  { ...countProviders(achUrls), recordCount: (activeC?.achievements || []).length },
         team:          { ...countProviders(teamUrls), recordCount: (activeC?.teamItems || []).length },
         volunteers:    { ...countProviders(volUrls), recordCount: vols.length + cons.length },
-        branding:      { ...countProviders(brandUrls), recordCount: brandUrls.length }
+        branding:      { ...countProviders(brandUrls), recordCount: brandUrls.length },
+        matrimony:     { ...countProviders(matUrls), recordCount: matProfiles.length }
       };
       setInventory(nextInv);
       return nextInv;
@@ -11149,6 +11914,26 @@ function AdminStorageRouting({ mob, C, setC, auth }) {
         if (movedCount > 0) {
           latestC = nextC;
         }
+      } else if (sectionKey === "matrimony") {
+        const matStore = await fbFetchMatrimonyStore(auth?.idToken);
+        if (matStore && Array.isArray(matStore.profiles)) {
+          const nextProfiles = [...matStore.profiles];
+          setMigrationProgress({ current: 0, total: nextProfiles.length, label: `Migrating Matrimony photos to ${targetName}...` });
+          for (let i = 0; i < nextProfiles.length; i++) {
+            const p = { ...nextProfiles[i] };
+            if (p.photo && detectUrlStorageProvider(p.photo) !== targetProvider) {
+              setMigrationProgress({ current: i + 1, total: nextProfiles.length, label: `Matrimony ${p.profileId || i + 1} (${i + 1}/${nextProfiles.length})` });
+              try {
+                p.photo = await migrateSingleFileUrl(p.photo, targetProvider, "matrimony", auth?.idToken);
+                nextProfiles[i] = p;
+                movedCount++;
+              } catch (e) { skippedCount++; }
+            }
+          }
+          if (movedCount > 0) {
+            await fbSaveMatrimonyStore({ ...matStore, profiles: nextProfiles, updatedAt: new Date().toISOString() }, auth?.idToken);
+          }
+        }
       }
 
       // Also switch the active mediaProvider of that section to targetProvider and save latestC in one atomic step
@@ -11258,6 +12043,14 @@ function AdminStorageRouting({ mob, C, setC, auth }) {
           const c = cons[j];
           await fbRestoreDocument("contacts", c.id || `con_${j}`, c, auth?.idToken, targetProvider);
           count++;
+        }
+      } else if (sectionKey === "matrimony") {
+        const matStore = await fbFetchMatrimonyStore(auth?.idToken, sourceProvider);
+        if (matStore) {
+          const total = Array.isArray(matStore.profiles) ? matStore.profiles.length : 1;
+          setMigrationProgress({ current: 1, total: Math.max(total, 1), label: `Copying Matrimony database (${total} profiles) to ${targetName}...` });
+          await fbSaveMatrimonyStore(matStore, auth?.idToken, targetProvider);
+          count = Math.max(total, 1);
         }
       }
 
@@ -11922,7 +12715,7 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
 
   let hasAccess = [];
   if (auth?.email) {
-    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "certificates"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
+    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "certificates", "matrimony"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
   }
 
   const visibleNav = ANAV.filter(item => hasAccess.includes(item.id));
@@ -11991,6 +12784,11 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
         <div style={{flex:1,padding:"10px 6px",overflowY:"auto"}}>
           {visibleNav.map(item=>(
             <div key={item.id} onClick={()=>{
+              if (item.id === "matrimony") {
+                window.location.hash = "#/matrimony";
+                if (mob) setOpen(false);
+                return;
+              }
               if (item.id === "memberdashboard") {
                 setShowUserPickerModal(true);
               }
@@ -12043,7 +12841,25 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
         <div style={{padding:mob?"60px 16px 16px":"24px"}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10,paddingBottom:6,borderBottom:"1px solid var(--bd)",fontSize:".8rem",color:"var(--mu)",flexWrap:"wrap",gap:8}}>
             <div>Logged in as: <strong style={{color:"var(--dt)"}}>{auth?.email}</strong></div>
-            <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              {master && (
+                <button
+                  onClick={async () => {
+                    const nextVal = !(C?.authSettings?.otpEnabled === true);
+                    const newC = { ...C, authSettings: { ...(C?.authSettings || {}), otpEnabled: nextVal } };
+                    setC(newC);
+                    try {
+                      if (auth?.idToken) await fbSave(newC, auth.idToken);
+                    } catch (e) {
+                      alert("Failed to save OTP setting: " + e.message);
+                    }
+                  }}
+                  style={{padding:"4px 12px",borderRadius:16,background:C?.authSettings?.otpEnabled === true ? "linear-gradient(135deg, #0D9488, #0F766E)" : "linear-gradient(135deg, #D97706, #B45309)",color:"white",border:"none",fontWeight:700,fontSize:".78rem",cursor:"pointer",display:"flex",alignItems:"center",gap:6,boxShadow:"0 2px 6px rgba(0,0,0,0.18)",transition:"all 0.2s"}}
+                  title="Toggle SMS OTP verification for public member login & event registration"
+                >
+                  {C?.authSettings?.otpEnabled === true ? "🔐 SMS OTP: ON" : "🔓 SMS OTP: OFF (Direct Login)"}
+                </button>
+              )}
               <button 
                 onClick={() => setShowUserPickerModal(true)} 
                 style={{padding:"4px 12px",borderRadius:16,background:"linear-gradient(135deg, #10B981, #059669)",color:"white",border:"none",fontWeight:700,fontSize:".78rem",cursor:"pointer",display:"flex",alignItems:"center",gap:6,boxShadow:"0 2px 6px rgba(16,185,129,0.25)",transition:"all 0.2s"}}
@@ -14530,14 +15346,32 @@ function Donations({ mob, auth, C }) {
                     Event: {resolveRecordEventCode(r)}
                   </div>
                 )}
-                {r.razorpay_payment_id && <div style={{fontSize:".65rem",color:"var(--sf)"}} title="Razorpay Txn ID">{r.razorpay_payment_id}</div>}
+                {r.paymentMode && (
+                  <div style={{fontSize:".65rem",color:"#0D4B5E",fontWeight:700,marginTop:2}}>
+                    {r.paymentMode}
+                  </div>
+                )}
+                {(r.utr || r.razorpay_payment_id) && <div style={{fontSize:".65rem",color:"var(--sf)"}} title="Transaction / UTR ID">{r.utr ? `UTR: ${r.utr}` : r.razorpay_payment_id}</div>}
                 {isRecordArchived(r) && (
                   <div style={{marginTop:3}}>
                     <span style={{fontSize:".65rem",padding:"2px 6px",borderRadius:4,background:"#F1F5F9",color:"#475569",fontWeight:700}}>📦 Archived</span>
                   </div>
                 )}
               </td>
-              <td style={{padding:"10px 12px",fontWeight:600}}>{r.name}</td>
+              <td style={{padding:"10px 12px",fontWeight:600}}>
+                <div>{r.name}</div>
+                {r.phone && <div style={{fontSize:".72rem",color:"var(--mu)",fontWeight:500}}>📞 {r.phone}</div>}
+                {(r.location || r.country) && (
+                  <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:500}}>
+                    📍 {[r.location, r.country].filter(Boolean).join(", ")}
+                  </div>
+                )}
+                {r.address && (
+                  <div style={{fontSize:".68rem",color:"#64748B",fontWeight:400,maxWidth:220,whiteSpace:"normal",lineHeight:1.3}} title={r.address}>
+                    {r.address}
+                  </div>
+                )}
+              </td>
               <td style={{padding:"10px 12px"}}>
                 <span style={{fontSize:".74rem",padding:"3px 8px",borderRadius:8,background:"#F1F5F9",color:"#334155",fontWeight:600,display:"inline-block"}}>
                   {r.vibhag || "General"}
@@ -16200,10 +17034,155 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
   const [newLibType, setNewLibType] = useState("text");
   const [newLibOptions, setNewLibOptions] = useState("");
   const [newLibPlaceholder, setNewLibPlaceholder] = useState("");
+  const [newLibAllowOther, setNewLibAllowOther] = useState(false);
+  const [newLibExtractMode, setNewLibExtractMode] = useState("extract");
+  const [newLibExtractCols, setNewLibExtractCols] = useState([]);
+  const [newLibShowExtracted, setNewLibShowExtracted] = useState(false);
   const dragItem = useRef();
   const dragOverItem = useRef();
   const [showLogic, setShowLogic] = useState({});
   const [editingFieldId, setEditingFieldId] = useState(null);
+
+  const renderEventDropdownExtras = ({
+    options = "",
+    allowOther = false,
+    extractMode,
+    extractColumns,
+    showExtractedOnForm = false,
+    onPatch
+  }) => {
+    const isMaster = typeof options === "string" && options.startsWith("@master:");
+    const parts = isMaster ? options.split(":") : [];
+    const tblId = parts[1] || "";
+    const colName = parts.slice(2).join(":") || "";
+    const linkedTbl = isMaster
+      ? (C.masterTables || []).find(
+          (t) =>
+            t.id === tblId ||
+            t.name === tblId ||
+            String(t.id || "").toLowerCase() === tblId.toLowerCase() ||
+            String(t.name || "").toLowerCase() === tblId.toLowerCase()
+        )
+      : null;
+    const secondaryCols = linkedTbl
+      ? (linkedTbl.columns || []).filter((c) => c.trim().toLowerCase() !== colName.trim().toLowerCase())
+      : [];
+    const effectiveMode =
+      extractMode ||
+      (Array.isArray(extractColumns) && extractColumns.length === 0 ? "dropdown_only" : "extract");
+    const activeCols = Array.isArray(extractColumns) ? extractColumns : secondaryCols;
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, width: "100%" }}>
+        {linkedTbl && secondaryCols.length > 0 && (
+          <div
+            style={{
+              background: "#F0FDF4",
+              border: "1px solid #BBF7D0",
+              borderRadius: 6,
+              padding: "7px 9px",
+              fontSize: ".73rem",
+              color: "#166534",
+              display: "flex",
+              flexDirection: "column",
+              gap: 6
+            }}
+          >
+            <div style={{ fontWeight: 700 }}>
+              🔗 Master Table Supportive Columns ({linkedTbl.name} — {secondaryCols.length} dependent col{secondaryCols.length > 1 ? "s" : ""})
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: effectiveMode === "dropdown_only" ? 700 : 500 }}>
+                <input
+                  type="radio"
+                  checked={effectiveMode === "dropdown_only"}
+                  onChange={() =>
+                    onPatch({
+                      extractMode: "dropdown_only",
+                      extractColumns: [],
+                      showExtractedOnForm: false
+                    })
+                  }
+                />
+                Normal Dropdown Only (Unique Values)
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: effectiveMode === "extract" ? 700 : 500 }}>
+                <input
+                  type="radio"
+                  checked={effectiveMode === "extract"}
+                  onChange={() =>
+                    onPatch({
+                      extractMode: "extract",
+                      extractColumns: activeCols.length > 0 ? activeCols : secondaryCols
+                    })
+                  }
+                />
+                Auto-Extract Dependent Columns → DB &amp; Dashboard (Hidden on Form)
+              </label>
+            </div>
+            {effectiveMode === "extract" && (
+              <div style={{ paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {secondaryCols.map((sc) => {
+                    const checked = activeCols.includes(sc);
+                    return (
+                      <label key={sc} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", fontWeight: 600 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextCols = e.target.checked
+                              ? [...activeCols, sc]
+                              : activeCols.filter((c) => c !== sc);
+                            onPatch({
+                              extractMode: nextCols.length > 0 ? "extract" : "dropdown_only",
+                              extractColumns: nextCols
+                            });
+                          }}
+                        />
+                        {sc}
+                      </label>
+                    );
+                  })}
+                </div>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer", fontSize: ".7rem", color: "#15803D" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(showExtractedOnForm)}
+                    onChange={(e) => onPatch({ showExtractedOnForm: e.target.checked })}
+                  />
+                  👁️ Also preview extracted values below dropdown on form
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: ".74rem",
+            fontWeight: 600,
+            background: "#FFFBEB",
+            border: "1px solid #FDE68A",
+            borderRadius: 6,
+            padding: "5px 9px",
+            color: "#92400E",
+            cursor: "pointer"
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={Boolean(allowOther)}
+            onChange={(e) => onPatch({ allowOther: e.target.checked })}
+          />
+          Allow &quot;Other&quot; option (adds &quot;Other&quot; at end → blank free-text box → saves value with * mark)
+        </label>
+      </div>
+    );
+  };
 
   const handleAddFieldToForm = (target) => {
     if (!target || !editingForm) return;
@@ -16217,6 +17196,10 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
           type: target.type,
           options: target.options || "",
           placeholder: target.placeholder || "",
+          allowOther: Boolean(target.allowOther),
+          ...(target.extractMode ? { extractMode: target.extractMode } : {}),
+          ...(Array.isArray(target.extractColumns) ? { extractColumns: target.extractColumns } : {}),
+          showExtractedOnForm: Boolean(target.showExtractedOnForm),
           required: false
         }
       ]
@@ -16241,7 +17224,11 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
           label: editingLibField.label.trim(),
           type: editingLibField.type,
           options: editingLibField.type === 'dropdown' ? (editingLibField.options || "").trim() : "",
-          placeholder: (editingLibField.placeholder || "").trim()
+          placeholder: (editingLibField.placeholder || "").trim(),
+          allowOther: editingLibField.type === 'dropdown' ? Boolean(editingLibField.allowOther) : false,
+          extractMode: editingLibField.type === 'dropdown' ? (editingLibField.extractMode || "extract") : undefined,
+          extractColumns: editingLibField.type === 'dropdown' ? editingLibField.extractColumns : undefined,
+          showExtractedOnForm: editingLibField.type === 'dropdown' ? Boolean(editingLibField.showExtractedOnForm) : false
         };
       }
       return fl;
@@ -16354,7 +17341,13 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
       label: newLibLabel.trim(), 
       type: newLibType, 
       options: newLibType === 'dropdown' ? newLibOptions : "",
-      placeholder: (newLibPlaceholder || "").trim()
+      placeholder: (newLibPlaceholder || "").trim(),
+      allowOther: newLibType === 'dropdown' ? Boolean(newLibAllowOther) : false,
+      ...(newLibType === 'dropdown' ? {
+        extractMode: newLibExtractMode,
+        ...(newLibExtractMode === 'dropdown_only' ? { extractColumns: [] } : (newLibExtractCols.length > 0 ? { extractColumns: newLibExtractCols } : {})),
+        showExtractedOnForm: Boolean(newLibShowExtracted)
+      } : {})
     };
     
     const newLib = [...fieldLib, nf];
@@ -16369,6 +17362,10 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
             type: nf.type, 
             options: nf.options, 
             placeholder: nf.placeholder,
+            allowOther: nf.allowOther,
+            ...(nf.extractMode ? { extractMode: nf.extractMode } : {}),
+            ...(Array.isArray(nf.extractColumns) ? { extractColumns: nf.extractColumns } : {}),
+            showExtractedOnForm: Boolean(nf.showExtractedOnForm),
             required: false 
           }
         ]
@@ -16377,6 +17374,10 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
     }
     
     saveLib(newLib);
+    setNewLibAllowOther(false);
+    setNewLibExtractMode("extract");
+    setNewLibExtractCols([]);
+    setNewLibShowExtracted(false);
     setNewLibLabel("");
     setNewLibOptions("");
     setNewLibPlaceholder("");
@@ -16536,55 +17537,69 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
                                  title="Guidance text displayed inside or below the field to instruct users what to enter"
                                />
                               {field.type === 'dropdown' && (
-                                <div style={{display:"flex", gap: 4, alignItems: "center"}}>
-                                  
-                                  <div style={{flex:1, display:"flex", gap:4}}>
-                                    <div style={{flex:1, display:"flex", flexDirection:"column", gap:2}}>
-                                      <input value={field.options||""} onChange={e => { const newF=[...editingForm.fields]; newF[fieldIdx].options=e.target.value; updateCurrentForm({...editingForm, fields:newF}); }} placeholder="Options (csv) or @master:id:col" style={{width:"100%", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem"}}/>
-                                      {String(field.options || "").startsWith("@master:") && (() => {
-                                        const p = (field.options || "").split(":");
-                                        const tbl = (C.masterTables || []).find(t => t.id === p[1]);
-                                        return tbl ? (
-                                          <span style={{fontSize:".68rem", color:"#15803D", fontWeight:700}}>
-                                            🔗 Master: {tbl.name} → Column: {p.slice(2).join(":")} ({tbl.rows?.length || 0} options)
-                                          </span>
-                                        ) : null;
-                                      })()}
+                                <div style={{display:"flex", flexDirection:"column", gap: 4}}>
+                                  <div style={{display:"flex", gap: 4, alignItems: "center"}}>
+                                    <div style={{flex:1, display:"flex", gap:4}}>
+                                      <div style={{flex:1, display:"flex", flexDirection:"column", gap:2}}>
+                                        <input value={field.options||""} onChange={e => { const newF=[...editingForm.fields]; newF[fieldIdx].options=e.target.value; updateCurrentForm({...editingForm, fields:newF}); }} placeholder="Options (csv) or @master:id:col" style={{width:"100%", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem"}}/>
+                                        {String(field.options || "").startsWith("@master:") && (() => {
+                                          const p = (field.options || "").split(":");
+                                          const tbl = (C.masterTables || []).find(t => t.id === p[1]);
+                                          return tbl ? (
+                                            <span style={{fontSize:".68rem", color:"#15803D", fontWeight:700}}>
+                                              🔗 Master: {tbl.name} → Column: {p.slice(2).join(":")} ({tbl.rows?.length || 0} options)
+                                            </span>
+                                          ) : null;
+                                        })()}
+                                      </div>
+                                      {C.masterTables?.length > 0 && (
+                                        <select style={{maxWidth:"115px", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem", background:"white"}} onChange={e => {
+                                          if(e.target.value) {
+                                            const newF=[...editingForm.fields]; 
+                                            newF[fieldIdx].options=e.target.value; 
+                                            delete newF[fieldIdx].extractColumns;
+                                            updateCurrentForm({...editingForm, fields:newF});
+                                          }
+                                        }}>
+                                          <option value="">Link Master</option>
+                                          {C.masterTables.map(mt => mt.columns.map(col => (
+                                            <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
+                                          )))}
+                                        </select>
+                                      )}
                                     </div>
-                                    {C.masterTables?.length > 0 && (
-                                      <select style={{maxWidth:"100px", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem", background:"white"}} onChange={e => {
-                                        if(e.target.value) {
-                                          const newF=[...editingForm.fields]; 
-                                          newF[fieldIdx].options=e.target.value; 
-                                          updateCurrentForm({...editingForm, fields:newF});
-                                        }
-                                      }}>
-                                        <option value="">Link Master</option>
-                                        {C.masterTables.map(mt => mt.columns.map(col => (
-                                          <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
-                                        )))}
-                                      </select>
-                                    )}
-                                  </div>
 
-                                  <label style={{cursor:"pointer", background:"#E8F5E9", border:"1px solid #C8E6C9", color:"#1A7A3E", padding:"4px 8px", borderRadius:4, fontSize:".7rem", fontWeight:600}} title="Upload CSV or Text file for options">
-                                    Upload File
-                                    <input type="file" accept=".txt,.csv" style={{display:"none"}} onChange={e => {
-                                      const file = e.target.files[0];
-                                      if(!file) return;
-                                      const reader = new FileReader();
-                                      reader.onload = (ev) => {
-                                        const txt = ev.target.result;
-                                        const opts = txt.split(/[\r\n,]+/).map(s=>s.trim()).filter(Boolean);
-                                        const newF=[...editingForm.fields];
-                                        const existingOpts = newF[fieldIdx].options ? newF[fieldIdx].options.split(",").map(s=>s.trim()).filter(Boolean) : [];
-                                        newF[fieldIdx].options = Array.from(new Set([...existingOpts, ...opts])).join(", ");
-                                        updateCurrentForm({...editingForm, fields:newF});
-                                      };
-                                      reader.readAsText(file);
-                                      e.target.value = null;
-                                    }}/>
-                                  </label>
+                                    <label style={{cursor:"pointer", background:"#E8F5E9", border:"1px solid #C8E6C9", color:"#1A7A3E", padding:"4px 8px", borderRadius:4, fontSize:".7rem", fontWeight:600}} title="Upload CSV or Text file for options">
+                                      Upload File
+                                      <input type="file" accept=".txt,.csv" style={{display:"none"}} onChange={e => {
+                                        const file = e.target.files[0];
+                                        if(!file) return;
+                                        const reader = new FileReader();
+                                        reader.onload = (ev) => {
+                                          const txt = ev.target.result;
+                                          const opts = txt.split(/[\r\n,]+/).map(s=>s.trim()).filter(Boolean);
+                                          const newF=[...editingForm.fields];
+                                          const existingOpts = newF[fieldIdx].options ? newF[fieldIdx].options.split(",").map(s=>s.trim()).filter(Boolean) : [];
+                                          newF[fieldIdx].options = Array.from(new Set([...existingOpts, ...opts])).join(", ");
+                                          updateCurrentForm({...editingForm, fields:newF});
+                                        };
+                                        reader.readAsText(file);
+                                        e.target.value = null;
+                                      }}/>
+                                    </label>
+                                  </div>
+                                  {renderEventDropdownExtras({
+                                    options: field.options || "",
+                                    allowOther: Boolean(field.allowOther),
+                                    extractMode: field.extractMode,
+                                    extractColumns: field.extractColumns,
+                                    showExtractedOnForm: Boolean(field.showExtractedOnForm),
+                                    onPatch: (patch) => {
+                                      const newF = [...editingForm.fields];
+                                      newF[fieldIdx] = { ...newF[fieldIdx], ...patch };
+                                      updateCurrentForm({ ...editingForm, fields: newF });
+                                    }
+                                  })}
                                 </div>
                               )}
                               { (() => {
@@ -16826,26 +17841,36 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
                           </select>
 
                           {editingLibField.type === 'dropdown' && (
-                            <div style={{flex:1, minWidth:200, display:"flex", gap:4}}>
-                              <input 
-                                value={editingLibField.options || ""} 
-                                onChange={e => setEditingLibField({...editingLibField, options: e.target.value})} 
-                                placeholder="Options (csv) or @master:id:col" 
-                                style={{flex:1,padding:"6px 10px",fontSize:".8rem",border:"1px solid #CBD5E1",borderRadius:4,background:"white"}}
-                              />
-                              {C.masterTables?.length > 0 && (
-                                <select 
-                                  style={{maxWidth:130, padding:4, border:"1px solid #CBD5E1", borderRadius:4, fontSize:".75rem", background:"white"}} 
-                                  onChange={e => {
-                                    if(e.target.value) setEditingLibField({...editingLibField, options: e.target.value});
-                                  }}
-                                >
-                                  <option value="">Link Master</option>
-                                  {C.masterTables.map(mt => mt.columns.map(col => (
-                                    <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
-                                  )))}
-                                </select>
-                              )}
+                            <div style={{flex:"1 1 100%", display:"flex", flexDirection:"column", gap:4}}>
+                              <div style={{display:"flex", gap:4}}>
+                                <input 
+                                  value={editingLibField.options || ""} 
+                                  onChange={e => setEditingLibField({...editingLibField, options: e.target.value})} 
+                                  placeholder="Options (csv) or @master:id:col" 
+                                  style={{flex:1,padding:"6px 10px",fontSize:".8rem",border:"1px solid #CBD5E1",borderRadius:4,background:"white"}}
+                                />
+                                {C.masterTables?.length > 0 && (
+                                  <select 
+                                    style={{maxWidth:140, padding:4, border:"1px solid #CBD5E1", borderRadius:4, fontSize:".75rem", background:"white"}} 
+                                    onChange={e => {
+                                      if(e.target.value) setEditingLibField({...editingLibField, options: e.target.value, extractColumns: undefined});
+                                    }}
+                                  >
+                                    <option value="">Link Master</option>
+                                    {C.masterTables.map(mt => mt.columns.map(col => (
+                                      <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
+                                    )))}
+                                  </select>
+                                )}
+                              </div>
+                              {renderEventDropdownExtras({
+                                options: editingLibField.options || "",
+                                allowOther: Boolean(editingLibField.allowOther),
+                                extractMode: editingLibField.extractMode,
+                                extractColumns: editingLibField.extractColumns,
+                                showExtractedOnForm: Boolean(editingLibField.showExtractedOnForm),
+                                onPatch: (patch) => setEditingLibField({ ...editingLibField, ...patch })
+                              })}
                             </div>
                           )}
 
@@ -16875,42 +17900,59 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
                         </button>
                       </div>
                     ) : (
-                      <div style={{display:"flex",gap:6,alignItems:"center",marginTop:6,background:"white",padding:10,borderRadius:6,border:"1px dashed var(--tl)"}}>
-                        <input value={newLibLabel} onChange={e => setNewLibLabel(e.target.value)} placeholder="Field Label (e.g. T-Shirt Size)" style={{flex:1,minWidth:140,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
-                        <input value={newLibPlaceholder} onChange={e => setNewLibPlaceholder(e.target.value)} placeholder="Guidance / Placeholder (Optional)" style={{flex:1,minWidth:140,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
-                        <select value={newLibType} onChange={e => setNewLibType(e.target.value)} style={{padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}>
-                          <option value="text">Text</option>
-                          <option value="number">Number</option>
-                          <option value="email">Email</option>
-                          <option value="tel">Phone</option>
-                          <option value="date">Date</option>
-                          <option value="fullname">Full Name</option>
-                          <option value="address">Address</option>
-                          <option value="gender">Gender</option>
-                          <option value="image">Photo Upload (Image)</option>
-                          <option value="file">Document Upload (PDF/Word)</option>
-                          <option value="dropdown">Dropdown Options</option>
-                          <option value="percentage">Percentage (%) with Decimal</option>
-                        </select>
-                        {newLibType === 'dropdown' && (
-                          
-                          <div style={{flex:1, display:"flex", gap:4}}>
-                            <input value={newLibOptions} onChange={e => setNewLibOptions(e.target.value)} placeholder="Options (csv) or @master:id:col" style={{flex:1,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
-                            {C.masterTables?.length > 0 && (
-                              <select style={{maxWidth:"120px", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem", background:"white"}} onChange={e => {
-                                if(e.target.value) setNewLibOptions(e.target.value);
-                              }}>
-                                <option value="">Link Master</option>
-                                {C.masterTables.map(mt => mt.columns.map(col => (
-                                  <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
-                                )))}
-                              </select>
-                            )}
-                          </div>
-
-                        )}
-                        <button onClick={handleCreateStandardField} style={{padding:"6px 12px",background:"#1A7A3E",color:"white",border:"none",borderRadius:4,fontSize:".75rem",cursor:"pointer",fontWeight:700}}>Save</button>
-                        <button onClick={() => setIsAddingLib(false)} style={{padding:"6px 12px",background:"#EEE",border:"none",borderRadius:4,fontSize:".75rem",cursor:"pointer",fontWeight:600}}>Cancel</button>
+                      <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:6,background:"white",padding:10,borderRadius:6,border:"1px dashed var(--tl)"}}>
+                        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+                          <input value={newLibLabel} onChange={e => setNewLibLabel(e.target.value)} placeholder="Field Label (e.g. T-Shirt Size)" style={{flex:1,minWidth:140,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
+                          <input value={newLibPlaceholder} onChange={e => setNewLibPlaceholder(e.target.value)} placeholder="Guidance / Placeholder (Optional)" style={{flex:1,minWidth:140,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
+                          <select value={newLibType} onChange={e => setNewLibType(e.target.value)} style={{padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}>
+                            <option value="text">Text</option>
+                            <option value="number">Number</option>
+                            <option value="email">Email</option>
+                            <option value="tel">Phone</option>
+                            <option value="date">Date</option>
+                            <option value="fullname">Full Name</option>
+                            <option value="address">Address</option>
+                            <option value="gender">Gender</option>
+                            <option value="image">Photo Upload (Image)</option>
+                            <option value="file">Document Upload (PDF/Word)</option>
+                            <option value="dropdown">Dropdown Options</option>
+                            <option value="percentage">Percentage (%) with Decimal</option>
+                          </select>
+                          {newLibType === 'dropdown' && (
+                            <div style={{flex:"1 1 220px", display:"flex", gap:4}}>
+                              <input value={newLibOptions} onChange={e => setNewLibOptions(e.target.value)} placeholder="Options (csv) or @master:id:col" style={{flex:1,padding:"6px",fontSize:".8rem",border:"1px solid var(--bd)",borderRadius:4}}/>
+                              {C.masterTables?.length > 0 && (
+                                <select style={{maxWidth:"130px", padding:4, border:"1px solid var(--bd)", borderRadius:4, fontSize:".75rem", background:"white"}} onChange={e => {
+                                  if(e.target.value) {
+                                    setNewLibOptions(e.target.value);
+                                    setNewLibExtractCols([]);
+                                  }
+                                }}>
+                                  <option value="">Link Master</option>
+                                  {C.masterTables.map(mt => mt.columns.map(col => (
+                                    <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
+                                  )))}
+                                </select>
+                              )}
+                            </div>
+                          )}
+                          <button onClick={handleCreateStandardField} style={{padding:"6px 12px",background:"#1A7A3E",color:"white",border:"none",borderRadius:4,fontSize:".75rem",cursor:"pointer",fontWeight:700}}>Save</button>
+                          <button onClick={() => setIsAddingLib(false)} style={{padding:"6px 12px",background:"#EEE",border:"none",borderRadius:4,fontSize:".75rem",cursor:"pointer",fontWeight:600}}>Cancel</button>
+                        </div>
+                        {newLibType === 'dropdown' &&
+                          renderEventDropdownExtras({
+                            options: newLibOptions,
+                            allowOther: newLibAllowOther,
+                            extractMode: newLibExtractMode,
+                            extractColumns: newLibExtractCols.length > 0 ? newLibExtractCols : undefined,
+                            showExtractedOnForm: newLibShowExtracted,
+                            onPatch: (patch) => {
+                              if ("allowOther" in patch) setNewLibAllowOther(Boolean(patch.allowOther));
+                              if ("extractMode" in patch) setNewLibExtractMode(patch.extractMode);
+                              if ("extractColumns" in patch) setNewLibExtractCols(patch.extractColumns || []);
+                              if ("showExtractedOnForm" in patch) setNewLibShowExtracted(Boolean(patch.showExtractedOnForm));
+                            }
+                          })}
                       </div>
                     )}
                  </div>
@@ -16967,6 +18009,7 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
                      <select disabled className="modern-input" style={{opacity: 0.8, cursor: "not-allowed"}}>
                        <option value="">-- Select --</option>
                        {resolveMasterDataOptions(field.options, C?.masterTables).map((opt, oi) => opt.trim() && <option key={oi} value={opt.trim()}>{opt.trim()}</option>)}
+                       {field.allowOther && <option value="__OTHER__">Other (Type custom value...)</option>}
                      </select>
                    ) : field.type === 'gender' ? (
                      <select disabled className="modern-input" style={{opacity: 0.8, cursor: "not-allowed"}}>
@@ -17144,26 +18187,36 @@ function AdminForms({ C, setC, saveToFb, mob, auth }) {
                     </select>
 
                     {editingLibField.type === 'dropdown' && (
-                      <div style={{flex:1, minWidth:200, display:"flex", gap:4}}>
-                        <input 
-                          value={editingLibField.options || ""} 
-                          onChange={e => setEditingLibField({...editingLibField, options: e.target.value})} 
-                          placeholder="Options (csv) or @master:id:col" 
-                          style={{flex:1,padding:"6px 10px",fontSize:".8rem",border:"1px solid #CBD5E1",borderRadius:4,background:"white"}}
-                        />
-                        {C.masterTables?.length > 0 && (
-                          <select 
-                            style={{maxWidth:130, padding:4, border:"1px solid #CBD5E1", borderRadius:4, fontSize:".75rem", background:"white"}} 
-                            onChange={e => {
-                              if(e.target.value) setEditingLibField({...editingLibField, options: e.target.value});
-                            }}
-                          >
-                            <option value="">Link Master</option>
-                            {C.masterTables.map(mt => mt.columns.map(col => (
-                              <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
-                            )))}
-                          </select>
-                        )}
+                      <div style={{flex:"1 1 100%", display:"flex", flexDirection:"column", gap:4}}>
+                        <div style={{display:"flex", gap:4}}>
+                          <input 
+                            value={editingLibField.options || ""} 
+                            onChange={e => setEditingLibField({...editingLibField, options: e.target.value})} 
+                            placeholder="Options (csv) or @master:id:col" 
+                            style={{flex:1,padding:"6px 10px",fontSize:".8rem",border:"1px solid #CBD5E1",borderRadius:4,background:"white"}}
+                          />
+                          {C.masterTables?.length > 0 && (
+                            <select 
+                              style={{maxWidth:140, padding:4, border:"1px solid #CBD5E1", borderRadius:4, fontSize:".75rem", background:"white"}} 
+                              onChange={e => {
+                                if(e.target.value) setEditingLibField({...editingLibField, options: e.target.value, extractColumns: undefined});
+                              }}
+                            >
+                              <option value="">Link Master</option>
+                              {C.masterTables.map(mt => mt.columns.map(col => (
+                                <option key={`${mt.id}:${col}`} value={`@master:${mt.id}:${col}`}>{mt.name} - {col}</option>
+                              )))}
+                            </select>
+                          )}
+                        </div>
+                        {renderEventDropdownExtras({
+                          options: editingLibField.options || "",
+                          allowOther: Boolean(editingLibField.allowOther),
+                          extractMode: editingLibField.extractMode,
+                          extractColumns: editingLibField.extractColumns,
+                          showExtractedOnForm: Boolean(editingLibField.showExtractedOnForm),
+                          onPatch: (patch) => setEditingLibField({ ...editingLibField, ...patch })
+                        })}
                       </div>
                     )}
 
@@ -22026,6 +23079,7 @@ function PaymentSettings({ mob, C, setC, auth }) {
   const [toastMsg, setToastMsg] = useState("");
   const [uploading, setUploading] = useState(false);
   const [showReceiptMediaModal, setShowReceiptMediaModal] = useState(false);
+  const [showUpiQrMediaModal, setShowUpiQrMediaModal] = useState(false);
 
   useEffect(()=>{ setDraft(getDraft(C)); },[C]);
 
@@ -22130,7 +23184,160 @@ function PaymentSettings({ mob, C, setC, auth }) {
         <F label="Security Note" path="donate.note"/>
         <F label="Recurring Toggle Label" path="donate.recurringLabel"/>
         <F label="Recurring Note" path="donate.recurringNote"/>
-        <F label="Razorpay API Key ID (Live or Test)" path="donate.razorpayKey"/>
+
+        {/* ── PAYMENT MODE & GATEWAY / MANUAL UPI CONFIG ── */}
+        <div style={{background:"#F8FAFC",border:"1.5px solid #CBD5E1",borderRadius:12,padding:16,marginBottom:18}}>
+          <div style={{fontSize:".88rem",fontWeight:700,color:"var(--dt)",marginBottom:10,display:"flex",alignItems:"center",gap:8}}>
+            <span>💳</span> Payment Method Configuration
+          </div>
+          <div className="cf" style={{marginBottom:14}}>
+            <label className="cl">Donation Payment Mode</label>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {[
+                {id:"manual", label:"📱 Manual UPI / QR Only"},
+                {id:"both", label:"🔀 Both (Manual UPI + Razorpay)"},
+                {id:"razorpay", label:"💳 Razorpay API Only"}
+              ].map(opt => {
+                const curMode = draft.donate?.paymentMode || ((draft.donate?.upiId || draft.donate?.upiQrImage) ? "manual" : "razorpay");
+                const active = curMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => upd("donate.paymentMode", opt.id)}
+                    style={{
+                      padding:"8px 14px",
+                      borderRadius:8,
+                      border:`2px solid ${active ? "var(--sf)" : "var(--bd)"}`,
+                      background: active ? "#FFF4EC" : "white",
+                      color: active ? "var(--sf)" : "var(--dt)",
+                      fontWeight: active ? 700 : 600,
+                      fontSize:".8rem",
+                      cursor:"pointer",
+                      fontFamily:"inherit"
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span style={{fontSize:".73rem",color:"var(--mu)",display:"block",marginTop:5}}>
+              Choose whether visitors donate via Manual UPI/QR Scanner, Razorpay API, or can pick between both.
+            </span>
+          </div>
+
+          {(() => {
+            const curMode = draft.donate?.paymentMode || ((draft.donate?.upiId || draft.donate?.upiQrImage) ? "manual" : "razorpay");
+            return (
+              <>
+                {(curMode === "razorpay" || curMode === "both") && (
+                  <F label="Razorpay API Key ID (Live or Test) or Payment Page URL" path="donate.razorpayKey"/>
+                )}
+
+                {(curMode === "manual" || curMode === "both") && (
+                  <div style={{background:"white",border:"1px solid #E2E8F0",borderRadius:10,padding:14,marginTop:10}}>
+                    <div style={{fontSize:".83rem",fontWeight:700,color:"var(--dt)",marginBottom:10}}>
+                      📱 Manual UPI &amp; QR Scanner Settings
+                    </div>
+                    <F
+                      label="UPI ID (VPA)"
+                      path="donate.upiId"
+                      help="e.g. trustname@sbi or 9876543210@upi — Automatically generates a clickable UPI app link (GPay / PhonePe / BHIM / Paytm) and an amount-locked QR code."
+                    />
+                    <F
+                      label="UPI Payee / Account Name"
+                      path="donate.upiName"
+                      help="Name displayed inside the donor's UPI app (defaults to Trust Name if left blank)."
+                    />
+                    <F
+                      label="Manual Payment Instructions (Optional)"
+                      path="donate.upiNote"
+                      ta
+                      help="Shown to donors on the QR scanner & UPI payment screen."
+                    />
+
+                    <div className="cf" style={{marginBottom:0}}>
+                      <label className="cl">Upload QR Scanner Image (Optional if UPI ID is set)</label>
+                      <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                        {draft.donate?.upiQrImage ? (
+                          <div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",background:"#F8FAFC",padding:10,borderRadius:10,border:"1px solid var(--bd)"}}>
+                            <img
+                              src={resolveMediaUrl(draft.donate.upiQrImage, draft)}
+                              style={{width:140,height:140,objectFit:"contain",border:"1px solid var(--bd)",borderRadius:8,background:"white",padding:6}}
+                              alt="Donation UPI QR Scanner"
+                            />
+                            <div style={{fontSize:".76rem",color:"var(--mu)",maxWidth:280,lineHeight:1.5}}>
+                              <strong style={{color:"var(--dt)",display:"block",marginBottom:4}}>Uploaded Scanner Active</strong>
+                              This QR image will be displayed to visitors after they submit the donation form.
+                            </div>
+                          </div>
+                        ) : draft.donate?.upiId ? (
+                          <div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",background:"#F0FDF4",padding:10,borderRadius:10,border:"1px solid #BBF7D0"}}>
+                            <div style={{background:"white",padding:6,borderRadius:8,border:"1px solid #BBF7D0",lineHeight:0}}>
+                              <QRCodeCanvas
+                                value={`upi://pay?pa=${encodeURIComponent(draft.donate.upiId)}&pn=${encodeURIComponent(draft.donate.upiName || draft.trust?.name || "Charitable Trust")}&cu=INR`}
+                                size={110}
+                                level="M"
+                              />
+                            </div>
+                            <div style={{fontSize:".76rem",color:"#166534",maxWidth:300,lineHeight:1.5}}>
+                              <strong style={{display:"block",marginBottom:4}}>Auto-Generated Dynamic QR Active</strong>
+                              No static QR image uploaded — a dynamic QR code with the donor's exact amount will be auto-generated from <code>{draft.donate.upiId}</code>.
+                            </div>
+                          </div>
+                        ) : null}
+
+                        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                          <button
+                            type="button"
+                            onClick={() => setShowUpiQrMediaModal(true)}
+                            style={{padding:"7px 14px",borderRadius:8,border:"none",background:"#4F46E5",color:"white",fontWeight:700,fontSize:".78rem",cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:5}}
+                          >
+                            📁 Choose from Media Library
+                          </button>
+                          <label style={{padding:"7px 14px",borderRadius:8,border:"2px solid var(--sf)",background:"#FFF4EC",color:"var(--sf)",fontWeight:700,fontSize:".78rem",cursor:uploading?"not-allowed":"pointer",opacity:uploading?0.6:1,fontFamily:"inherit",display:"inline-block"}}>
+                            {uploading ? "Uploading..." : "📤 Upload QR Scanner Image"}
+                            <input type="file" accept="image/*" disabled={uploading} style={{display:"none"}} onChange={(e) => {
+                              const file = e.target.files[0]; if (!file) return;
+                              setUploading(true);
+                              try {
+                                const reader = new FileReader();
+                                reader.onload = (event) => {
+                                  const img = new Image();
+                                  img.onload = () => {
+                                    const canvas = document.createElement('canvas');
+                                    let w = img.width; let h = img.height;
+                                    if (w > 800) { h = Math.round((800 / w) * h); w = 800; }
+                                    canvas.width = w; canvas.height = h;
+                                    const ctx = canvas.getContext('2d');
+                                    ctx.drawImage(img, 0, 0, w, h);
+                                    const b64 = canvas.toDataURL('image/png', 0.9);
+                                    upd("donate.upiQrImage", b64);
+                                    setUploading(false);
+                                    showToast("ok", "QR Scanner image uploaded! Click Save Changes to publish.");
+                                  };
+                                  img.onerror = () => { alert("Invalid image file."); setUploading(false); };
+                                  img.src = event.target.result;
+                                };
+                                reader.readAsDataURL(file);
+                              } catch (err) { alert("Upload failed: " + err.message); setUploading(false); }
+                            }} />
+                          </label>
+                          {draft.donate?.upiQrImage && (
+                            <button type="button" onClick={() => upd("donate.upiQrImage", "")} style={{padding:"7px 14px",borderRadius:8,border:"1px solid #F5B8B8",background:"#FEF0EF",color:"#C0392B",cursor:"pointer",fontSize:".78rem",fontWeight:700}}>
+                              Remove QR Image
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
         
         <div className="cf">
           <label className="cl">Donation Program Categories</label>
@@ -22281,6 +23488,19 @@ function PaymentSettings({ mob, C, setC, auth }) {
             onSelect={(assetDoc) => {
               upd("donate.receiptTemplate", `media://${assetDoc.id}`);
               setShowReceiptMediaModal(false);
+            }}
+          />
+        )}
+
+        {showUpiQrMediaModal && (
+          <MediaLibraryModal
+            C={draft}
+            auth={auth}
+            targetCategory="general"
+            onClose={() => setShowUpiQrMediaModal(false)}
+            onSelect={(assetDoc) => {
+              upd("donate.upiQrImage", `media://${assetDoc.id}`);
+              setShowUpiQrMediaModal(false);
             }}
           />
         )}
@@ -22461,14 +23681,16 @@ function Public({ C, lang, setLang, setPage, auth, onShowLogin }) {
           👤
         </button>
       )}
-      {showUserLogin && <UserLoginModal onClose={()=>setShowUserLogin("")} onPublicLogin={(t, p)=>{handlePublicLogin(t,p); const intent = showUserLogin; setShowUserLogin(""); if(intent === "nav") setShowDashboard(true);}}/>}
+      {showUserLogin && <UserLoginModal C={C} onClose={()=>setShowUserLogin("")} onPublicLogin={(t, p)=>{handlePublicLogin(t,p); const intent = showUserLogin; setShowUserLogin(""); if(intent === "nav") setShowDashboard(true);}}/>}
       {showDashboard && <UserDashboard C={C} globalProfile={globalProfile} globalAuthToken={globalAuthToken} onClose={()=>setShowDashboard(false)} />}
     </div>
   );
 }
 
 // ── PUBLIC USER LOGIN MODAL ───────────────────────────────────────────────────
-function UserLoginModal({ onClose, onPublicLogin }) {
+export function UserLoginModal({ C, onClose, onPublicLogin, subtitle }) {
+  const effectiveC = C || (typeof window !== "undefined" ? window.__COMMUNITY_CONFIG : null);
+  const otpEnabled = effectiveC?.authSettings?.otpEnabled === true;
   const [isLoginMode, setIsLoginMode] = useState(true);
   const [mobile, setMobile] = useState("");
   const [countryCode, setCountryCode] = useState("+91");
@@ -22485,11 +23707,60 @@ function UserLoginModal({ onClose, onPublicLogin }) {
   const [submitting, setSubmitting] = useState(false);
   const w = useW(); const mob = w < 640;
 
+  useEffect(() => {
+    return () => {
+      try {
+        if (window.recaptchaVerifierLogin) {
+          window.recaptchaVerifierLogin.clear();
+          window.recaptchaVerifierLogin = null;
+        }
+      } catch {
+        window.recaptchaVerifierLogin = null;
+      }
+    };
+  }, []);
+
   const handleSendOtp = async (e) => {
     e.preventDefault();
     const cleanNum = mobile.replace(/\D/g, '').slice(-10);
     if (cleanNum.length < 10) { setAuthError("Please enter a valid 10-digit mobile number"); return; }
     if (!isLoginMode && (!regName || !regAddress || !regGender || !regEmail)) { setAuthError("Please fill out Name, Email, Address, and Gender."); return; }
+
+    if (!otpEnabled) {
+      setSubmitting(true); setAuthError("");
+      try {
+        const ccDigits = countryCode.replace(/\D/g, '') || "91";
+        const defaultUid = `mob_${ccDigits}${cleanNum}`;
+        const directToken = `direct_${defaultUid}`;
+        let targetUid = defaultUid;
+        let existingProfile = await fbFetchUserProfile(defaultUid, directToken).catch(() => null);
+        if (!existingProfile) {
+          const allUsers = await fbFetchAllUsers(directToken).catch(() => []);
+          const matched = allUsers.find(u => String(u.mobile || u['Mobile Number'] || "").replace(/\D/g, '').slice(-10) === cleanNum);
+          if (matched) {
+            targetUid = matched.id || defaultUid;
+            existingProfile = matched;
+          }
+        }
+        const fullMobile = `${countryCode} ${cleanNum}`;
+        let profileData = { uid: targetUid, name: regName, email: regEmail, address: regAddress, gender: regGender, mobile: fullMobile, photoUrl: "" };
+        if (!isLoginMode) {
+          if (regImageFile) {
+            profileData.photoUrl = await fbUploadPublicFile(regImageFile, directToken).catch(() => "");
+          }
+          await fbSaveUserProfile(targetUid, profileData, directToken).catch(() => null);
+        } else if (existingProfile) {
+          profileData = { ...profileData, ...existingProfile, uid: targetUid, mobile: existingProfile.mobile || fullMobile };
+        }
+        if (onPublicLogin) onPublicLogin(directToken, profileData);
+        onClose();
+      } catch (err) {
+        setAuthError(err?.message || "Login failed. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     
     if (!fbAuth) {
       try {
@@ -22526,7 +23797,21 @@ function UserLoginModal({ onClose, onPublicLogin }) {
       setAuthError("");
     } catch (error) {
       console.error(error);
-      setAuthError(error.message.includes("auth/billing-not-enabled") ? "SMS quota exceeded. Please contact admin." : error.message.includes("auth/invalid-phone-number") ? "Invalid phone number." : error.message);
+      try { window.recaptchaVerifierLogin?.clear(); } catch {}
+      window.recaptchaVerifierLogin = null;
+      const code = error?.code || "";
+      const msg = error?.message || "";
+      if (code === "auth/billing-not-enabled" || msg.includes("auth/billing-not-enabled")) {
+        setAuthError("SMS OTP is unavailable because Firebase billing (Blaze plan) is not enabled. Please contact admin.");
+      } else if (code === "auth/quota-exceeded" || msg.includes("auth/quota-exceeded")) {
+        setAuthError("SMS quota exceeded. Please try again later or contact admin.");
+      } else if (code === "auth/too-many-requests" || msg.includes("auth/too-many-requests")) {
+        setAuthError("Too many OTP attempts. Please wait a few minutes and try again.");
+      } else if (code === "auth/invalid-phone-number" || msg.includes("auth/invalid-phone-number")) {
+        setAuthError("Invalid phone number. Please check the country code and 10-digit number.");
+      } else {
+        setAuthError(msg || "Failed to send OTP. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -22571,7 +23856,7 @@ function UserLoginModal({ onClose, onPublicLogin }) {
       <div style={{background:"white",borderRadius:24,width:"100%",maxWidth:400,padding:"24px",boxShadow:"0 32px 80px rgba(0,0,0,.3)",position:"relative"}}>
         <button onClick={onClose} style={{position:"absolute",top:16,right:16,background:"#F5F5F5",border:"none",borderRadius:"50%",width:32,height:32,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,color:"var(--dt)"}}>✕</button>
         <h2 style={{fontFamily:"'Playfair Display',serif",fontSize:"1.6rem",color:"var(--dt)",marginBottom:6,fontWeight:700}}>{isLoginMode ? "Welcome Back" : "Create Profile"}</h2>
-        <p style={{color:"var(--mu)",fontSize:".85rem",marginBottom:20}}>{isLoginMode ? "Login securely via SMS OTP." : "Register once to easily apply for events and awards."}</p>
+        <p style={{color:"var(--mu)",fontSize:".85rem",marginBottom:20}}>{subtitle || (isLoginMode ? (otpEnabled ? "Login securely via SMS OTP." : "Login directly with your mobile number (OTP temporarily disabled).") : "Register once to easily apply for events and awards.")}</p>
         
         {authError && <div style={{background:"#FEF0F0",color:"#C0392B",padding:"10px 14px",borderRadius:10,fontSize:".8rem",marginBottom:16,fontWeight:600}}>{authError}</div>}
         <div id="recaptcha-container-login"></div>
@@ -22646,7 +23931,7 @@ function UserLoginModal({ onClose, onPublicLogin }) {
           )}
 
           <button type="submit" disabled={submitting} style={{background:"linear-gradient(135deg, var(--sf), var(--gd))",color:"white",padding:"14px",borderRadius:12,fontWeight:800,fontSize:"1rem",border:"none",cursor:submitting?"not-allowed":"pointer",marginTop:8,boxShadow:"0 8px 20px rgba(232,101,10,.3)",transition:"all .2s",letterSpacing:.5}} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-2px)"} onMouseLeave={e=>e.currentTarget.style.transform="translateY(0)"}>
-            {submitting ? "Processing..." : "Send OTP"}
+            {submitting ? "Processing..." : (otpEnabled ? "Send OTP" : (isLoginMode ? "Login" : "Create Profile & Login"))}
           </button>
         </form>
         ) : (
@@ -35675,6 +36960,29 @@ function AdminAccess({ C, setC, master, auth }) {
 
   return (
     <div className="card">
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:16,flexWrap:"wrap",padding:"14px 18px",marginBottom:20,borderRadius:12,background:C?.authSettings?.otpEnabled === true ? "#F0FDF4" : "#FFFBEB",border:`1px solid ${C?.authSettings?.otpEnabled === true ? "#86EFAC" : "#FCD34D"}`}}>
+        <div>
+          <div style={{fontWeight:800,fontSize:".95rem",color:"var(--dt)",marginBottom:2}}>
+            {C?.authSettings?.otpEnabled === true ? "🔐 Member SMS OTP Verification: ENABLED" : "🔓 Member SMS OTP Verification: TEMPORARILY DISABLED"}
+          </div>
+          <div style={{fontSize:".8rem",color:"var(--mu)"}}>
+            {C?.authSettings?.otpEnabled === true
+              ? "Users must verify their mobile number via SMS OTP to log in or register for events."
+              : "Users can log in directly with their 10-digit mobile number without SMS OTP."}
+          </div>
+        </div>
+        <button
+          onClick={() => {
+            const nextVal = !(C?.authSettings?.otpEnabled === true);
+            const newC = { ...C, authSettings: { ...(C?.authSettings || {}), otpEnabled: nextVal } };
+            setC(newC);
+            saveToFirebase(newC);
+          }}
+          style={{padding:"8px 18px",borderRadius:20,border:"none",cursor:"pointer",fontWeight:700,fontSize:".82rem",color:"white",background:C?.authSettings?.otpEnabled === true ? "#DC2626" : "#059669",boxShadow:"0 2px 8px rgba(0,0,0,0.15)"}}
+        >
+          {C?.authSettings?.otpEnabled === true ? "Disable OTP" : "Enable OTP"}
+        </button>
+      </div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20,flexWrap:"wrap",gap:16}}>
         <div>
           <h2 className="sh" style={{fontSize:"1.4rem",color:"var(--dt)",marginBottom:4}}>Access Control</h2>
@@ -36993,14 +38301,17 @@ function VerificationModal({ viewing, setViewing, allRegs, saveVerification, C, 
                         return (
                           <div key={f.key}>
                             <label style={{display:"block",fontSize:".76rem",fontWeight:700,color:"#334155",marginBottom:4}}>{f.label}</label>
-                            <select value={editedReg[f.key] || ""} onChange={e => {
-                                const val = e.target.value;
-                                const autoPopulate = getMasterDataAutoPopulate(f.options, val, C) || {};
+                            <SearchableDropdown
+                              value={editedReg[f.key] || ""}
+                              allowOther={Boolean(f.allowOther)}
+                              options={resolveMasterDataOptions(f.options, C?.masterTables)}
+                              masterTables={C?.masterTables}
+                              placeholder="-- Select --"
+                              onChange={val => {
+                                const autoPopulate = getMasterDataAutoPopulate(f.options, val, C, f) || {};
                                 setEditedReg(p => ({ ...p, [f.key]: val, ...autoPopulate }));
-                            }} style={{width:"100%",padding:"8px 10px",borderRadius:6,border:"1px solid #CBD5E1",fontSize:".88rem",background:"white"}}>
-                              <option value="">-- Select --</option>
-                              {resolveMasterDataOptions(f.options, C?.masterTables).map((opt, oi) => opt.trim() && <option key={oi} value={opt.trim()}>{opt.trim()}</option>)}
-                            </select>
+                              }}
+                            />
                           </div>
                         );
                       }
@@ -47879,14 +49190,17 @@ function DashboardProfile({ globalProfile, globalAuthToken, mob, isAdminPreview 
         photoUrl: data.photo // support both
       };
       
-      // Re-fetch user localId to save to users collection
-      const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + getFB().apiKey, {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({idToken: globalAuthToken})
-      });
-      const authData = await res.json();
-      if (!authData.users || !authData.users[0]) throw new Error("Could not find user.");
-      const localId = authData.users[0].localId;
+      // Resolve user localId (direct mobile login or Firebase Auth)
+      let localId = globalProfile?.uid || (String(globalAuthToken || "").startsWith("direct_") ? String(globalAuthToken).replace(/^direct_/, "") : "");
+      if (!localId) {
+        const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + getFB().apiKey, {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify({idToken: globalAuthToken})
+        });
+        const authData = await res.json();
+        if (!authData.users || !authData.users[0]) throw new Error("Could not find user.");
+        localId = authData.users[0].localId;
+      }
       
       await fbSaveUserProfile(localId, payload, globalAuthToken);
       
