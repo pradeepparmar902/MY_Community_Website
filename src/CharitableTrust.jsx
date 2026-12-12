@@ -8042,11 +8042,11 @@ export const generateCertificatePDF = async (certConfig, fieldsData, fallbackNam
                   } else if (cleanKey === 'TEAM_QUALIFICATION') {
                       val = fieldsData['Qualification'] || '';
                   } else if (cleanKey === 'PRESIDENT_NAME') {
-                      val = 'Kishore Parmar';
+                      val = (typeof window !== 'undefined' && window.__TRUST_SIGNATORIES__?.president) || '';
                   } else if (cleanKey === 'GENERAL_SECRETARY_NAME' || cleanKey === 'SECRETARY_NAME') {
-                      val = 'Pradeep Parmar';
+                      val = (typeof window !== 'undefined' && window.__TRUST_SIGNATORIES__?.secretary) || '';
                   } else if (cleanKey === 'TREASURER_NAME') {
-                      val = 'Treasurer';
+                      val = (typeof window !== 'undefined' && window.__TRUST_SIGNATORIES__?.treasurer) || '';
                   } else if (cleanKey === 'TRUST_NAME') {
                       val = (typeof window !== 'undefined' && window.__TRUST_NAME__) || 'Community Organization';
                   } else if (cleanKey === 'EVENT_NAME') {
@@ -9455,6 +9455,9 @@ function ContentEditor({ C, setC, setPage, auth, hasAccess, master }) {
           <F label="PAN Number" path="trust.panNo"/>
           <F label="80G Certificate No." path="trust.reg80G"/>
           <F label="CIN Number" path="trust.cin"/>
+          <F label="President Name (for Certificates)" path="trust.presidentName" hint="Used for {PRESIDENT_NAME} in certificates & letters"/>
+          <F label="General Secretary Name (for Certificates)" path="trust.secretaryName" hint="Used for {SECRETARY_NAME} in certificates & letters"/>
+          <F label="Treasurer Name (for Certificates)" path="trust.treasurerName" hint="Used for {TREASURER_NAME} in certificates & letters"/>
         </G2>
         <F label="Full Office Address" path="trust.address" ta/>
       </Sec>}
@@ -27929,11 +27932,12 @@ export const formatWhatsAppTemplateForContact = ({ tplString, reg, allRegs = [],
   const chosenVibhag = (vibhagScope && vibhagScope !== 'auto') 
     ? vibhagScope 
     : (merged.vibhagScope === 'all' ? 'all' : (merged.vibhagScope || vibhag));
-  const baseUrl = `${C?.whatsAppPortalUrl || "https://www.mmp-cwc.com/"}`.replace(/\/?$/, '');
+  const fallbackOrigin = (typeof window !== "undefined" ? window.location.origin : "");
+  const baseUrl = `${C?.whatsAppPortalUrl || C?.seoCanonical || fallbackOrigin}`.replace(/\/?$/, '');
   const certUrl = `${baseUrl}/?cert=${encodeURIComponent(txnId || "")}`;
   const inviteUrl = `${baseUrl}/?invite=${encodeURIComponent(txnId || "")}`;
   const docUrl = merged.customDocId ? `${baseUrl}/?doc=${encodeURIComponent(merged.customDocId)}&pass=${encodeURIComponent(txnId || "")}` : null;
-  const portalName = C?.trust?.name || "Mumbai Meghwal Panchayat & Vidya Gohil Trust";
+  const portalName = C?.trust?.name || "Community Portal";
 
   const eventObj = (C?.events || []).find(e => e.id === merged.eventId || e.title === merged.eventName || e.title === merged.eventTitle);
   const evTitle = eventObj?.title || merged.eventName || merged.eventTitle || merged.eventId || "Event";
@@ -28009,8 +28013,8 @@ export const formatWhatsAppTemplateForContact = ({ tplString, reg, allRegs = [],
     .replace(/\{PORTAL_URL\}/g, baseUrl)
     .replace(/\{WEBSITE_URL\}/g, baseUrl)
     .replace(/\{WEBSITE_HOME\}/g, baseUrl)
-    .replace(/\{HELPLINE_PHONES\}/g, C?.whatsAppHelpline || C?.trust?.phone || "+91 9820785209 / +91 9967821964")
-    .replace(/\{ADMIN_MOBILE\}/g, C?.whatsAppHelpline || C?.trust?.phone || "+91 9820785209");
+    .replace(/\{HELPLINE_PHONES\}/g, C?.whatsAppHelpline || C?.trust?.phone || "")
+    .replace(/\{ADMIN_MOBILE\}/g, C?.whatsAppHelpline || C?.trust?.phone || "");
 
   const activeTargetScope = (chosenScope && chosenScope !== 'current') ? chosenScope : 'education2026';
   const activeScopeStats = typeof generateEventScopedStats === 'function'
@@ -61894,14 +61898,11 @@ function WhatsAppBroadcastCard({ cardData, C }) {
   const customTpls = C?.whatsappBroadcastTemplates || [];
   const foundTpl = customTpls.find(t => t.id === cardData.tplId);
 
-  const donateUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/donate/"
-    : "https://mmp-cwc.com/donate/";
-  const portalUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/"
-    : "https://mmp-cwc.com";
+  const siteOrigin = (C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  const donateUrl = `${siteOrigin}/donate/`;
+  const portalUrl = siteOrigin;
 
-  const upi = cardData.customWaUpiId || foundTpl?.upiId || tpls.upiId || "mumba98697331@barodampay";
+  const upi = cardData.customWaUpiId || foundTpl?.upiId || tpls.upiId || C?.donate?.upiId || "";
   const resolvedCardQr = resolveMediaUrl(cardData.customWaQrUrl || foundTpl?.gpayScannerUrl, C);
   const hasCustomCardQr = resolvedCardQr && (resolvedCardQr.startsWith("http://") || resolvedCardQr.startsWith("https://"));
   const targetDonateUrl = hasCustomCardQr
@@ -62029,12 +62030,9 @@ function DonationSummaryCard({ summaryData, onAction, C }) {
   const groupDisplayLabel = primaryGroupGuLabel || primaryGroupLabel || "વિભાગ";
   const groupDisplayLabelEn = primaryGroupLabel || "Vibhag";
 
-  const donateUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/donate/"
-    : "https://mmp-cwc.com/donate/";
-  const portalUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/"
-    : "https://mmp-cwc.com";
+  const dynSiteOrigin = (C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  const donateUrl = `${dynSiteOrigin}/donate/`;
+  const portalUrl = dynSiteOrigin;
 
   const upi = customWaUpiId || C?.whatsappTemplates?.upiId || "mumba98697331@barodampay";
   const resolvedSummaryQr = resolveMediaUrl(customWaQrUrl || summaryData?.customWaQrUrl || C?.whatsappTemplates?.gpayScannerUrl, C);
@@ -62733,12 +62731,9 @@ function DonorListCard({ donorData, auth, onRefresh, C, setC }) {
   const [customQrHeader, setCustomQrHeader] = useState(tpls.qrHeader || "💳 *GPay / BHIM QR સ્કેનર & Direct Pay:*");
   const [customUpiId, setCustomUpiId] = useState(donorData.customWaUpiId || tpls.upiId || "mumba98697331@barodampay");
 
-  const donateUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/donate/"
-    : "https://mmp-cwc.com/donate/";
-  const portalUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/"
-    : "https://mmp-cwc.com";
+  const dynSiteOrigin = (C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  const donateUrl = `${dynSiteOrigin}/donate/`;
+  const portalUrl = dynSiteOrigin;
   const upiId = customUpiId || tpls.upiId || "mumba98697331@barodampay";
   const resolvedDonorQr = resolveMediaUrl(donorData?.customWaQrUrl || C?.whatsappTemplates?.gpayScannerUrl, C);
   const hasCustomDonorQr = resolvedDonorQr && (resolvedDonorQr.startsWith("http://") || resolvedDonorQr.startsWith("https://"));
@@ -65068,9 +65063,14 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
     String(verifiedMember?.role || '').toLowerCase().includes("collector")
   );
 
-  const chatbotTitle = C.chatbotTitle || (C.trust?.name ? `${C.trust.name} Assistant` : "Mumbai Meghwal Panchayat Assistant");
+  const orgLabel = (C?.trust?.name || "Community Portal").trim();
+  const orgHelpline = C?.whatsAppHelpline || C?.trust?.phone || "";
+  const orgEmail = C?.trust?.email || "";
+  const orgAddress = C?.trust?.address || "";
+  const orgHours = C?.trust?.hours || "10:00 AM – 7:00 PM (Mon – Sat)";
+  const chatbotTitle = C.chatbotTitle || `${orgLabel} Assistant`;
   const pillLabel = C.chatbotPillLabel || "Trust Assistant";
-  const welcomeText = C.chatbotWelcomeText || "👋 **Namaste & Welcome!**\n\nI am your **MMP & Vidya Gohil Trust Assistant**.\n\n• 🔍 **Check Application Status**: Type your **Transaction ID (e.g. VG-7, EDU26-2)** or registered **Mobile Number**.\n• ⚡ **Question Shortcuts**: Type **`/`** to see all FAQ shortcuts (Education Committee, CWC, Events, Vibhag Summary).\n• 🛡️ **Committee Admin**: Enter your authorized mobile to unlock live analytics.";
+  const welcomeText = C.chatbotWelcomeText || `👋 **Namaste & Welcome!**\n\nI am your **${orgLabel} Assistant**.\n\n• 🔍 **Check Application Status**: Type your **Transaction ID** or registered **Mobile Number**.\n• ⚡ **Question Shortcuts**: Type \`/\` to see all FAQ shortcuts.\n• 🛡️ **Committee Admin**: Enter your authorized mobile to unlock live analytics.`;
 
   // When Chatbot opens, ensure it expands upwards and never overflows below the bottom edge
   const openChatbot = () => {
@@ -65167,7 +65167,7 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       cmd: "/events",
       icon: "🎓",
       title: "Upcoming Education Felicitation 2026 events",
-      answer: "🎓 **Education Felicitation 2026 - Mumbai Meghwal Panchayat & Vidya Gohil Trust**\n\n• **Event**: Annual Student Education Felicitation 2026\n• **Eligibility**: Students scoring 50%+ in 10th, 12th, Degree, Diploma & Post-Graduation\n• **Registration Portal**: Online via website Events section\n• **Venue & Date**: Mumbai (To be officially announced soon)\n• **Required Documents**: Marksheet & Passport Photo\n\nFor assistance with registration, contact your Vibhag Head.",
+      answer: `🎓 **Upcoming Events - ${orgLabel}**\n\n• **Registration Portal**: Online via website Events section\n• **For Assistance**: Contact your committee coordinator or trust office.`,
       enabled: true,
       roleAccess: "public",
       adminOnly: false
@@ -65176,8 +65176,8 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       id: "kb_cwc_committee",
       cmd: "/cwc_committee",
       icon: "🏛️",
-      title: "CWC Committee Members",
-      answer: "🏛️ **Central Working Committee (CWC) Members**:\n\n• **President**: Ravi Dharia - President MMP CWC\n• **General Secretary**: CWC Executive\n• **Treasurer / Financial Head**: Trust Executive\n• **Coordination Team**: Central Vibhag Team\n\n*(You can edit full member details & phone numbers in Admin Panel)*",
+      title: "Committee Members",
+      answer: `🏛️ **${orgLabel} Committee**:\n\n${C?.trust?.presidentName ? `• **President**: ${C.trust.presidentName}\n` : ""}${C?.trust?.secretaryName ? `• **General Secretary**: ${C.trust.secretaryName}\n` : ""}${C?.trust?.treasurerName ? `• **Treasurer**: ${C.trust.treasurerName}\n` : ""}\n*(Update committee details anytime in Admin Panel → Content Editor / Our Team)*`,
       enabled: true,
       roleAccess: "public",
       adminOnly: false
@@ -65186,8 +65186,8 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       id: "kb_donate",
       cmd: "/donate",
       icon: "💰",
-      title: "80G Tax Donations & Bank Details",
-      answer: "💰 **Donations & 80G Tax Exemption**:\n\n• Vidya Gohil Charitable Trust offers **80G Tax Benefits** for all eligible donations under Indian Income Tax regulations.\n• You can donate online securely via Razorpay (UPI, Google Pay, PhonePe, Cards, NetBanking) on our **Donate** page.\n• Automated 80G tax receipts and 10BE acknowledgement certificates are provided.",
+      title: "80G Tax Donations & Payment Details",
+      answer: `💰 **Donations & 80G Tax Exemption**:\n\n• **${orgLabel}** offers **80G Tax Benefits** for eligible donations.\n• You can donate securely via UPI / QR Scanner or online gateway on our **Donate** section.\n• Official 80G tax receipts are issued upon verification.`,
       enabled: true,
       roleAccess: "public",
       adminOnly: false,
@@ -65198,7 +65198,7 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       cmd: "/contact",
       icon: "📞",
       title: "Trust Helpline & Office Contacts",
-      answer: "📞 **Trust Office & Helpline Contacts**:\n\n• **Office**: Mumbai, Maharashtra\n• **Email**: info@mmp-cwc-new.com\n• **Helpline Mobile**: +91 9820785209 / +91 9967821964\n• **Timings**: 10:00 AM – 7:00 PM (Mon – Sat)",
+      answer: `📞 **${orgLabel} - Office & Helpline**:\n\n${orgAddress ? `• **Office**: ${orgAddress}\n` : ""}${orgEmail ? `• **Email**: ${orgEmail}\n` : ""}${orgHelpline ? `• **Helpline**: ${orgHelpline}\n` : ""}• **Timings**: ${orgHours}`,
       enabled: true,
       roleAccess: "public",
       adminOnly: false
@@ -65230,7 +65230,7 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       cmd: "/donation summary",
       icon: "📊",
       title: "Donation Summary (Vibhag-wise Collections)",
-      answer: "📊 **Mumbai Meghwal Panchayat - Live Donation Collection Summary**:\n\nHere is the real-time breakdown of online & offline collections across all Vibhags:",
+      answer: `📊 **${orgLabel} - Live Donation Collection Summary**:\n\nHere is the real-time breakdown of online & offline collections:`,
       enabled: true,
       roleAccess: "donation_collector",
       adminOnly: true,
@@ -65241,7 +65241,7 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
       cmd: "/donerlist",
       icon: "📋",
       title: "Donor Registry List & WhatsApp Broadcast",
-      answer: "📋 **Mumbai Meghwal Panchayat - Live Donor Registry**:\n\nHere is the verified list of donors contributing to the Education Felicitation & Trust programs:",
+      answer: `📋 **${orgLabel} - Live Donor Registry**:\n\nHere is the verified list of donors contributing to our programs:`,
       enabled: true,
       roleAccess: "donation_collector",
       adminOnly: true,
@@ -66847,7 +66847,7 @@ function CommunityChatbot({ C, setC, auth, onShowLogin }) {
             botReply = customTpl
               .replace(/\{ASSIGNED_VIBHAG\}/g, sessionVibhag || "Your Assigned Vibhags")
               .replace(/\{REQUESTED_VIBHAG\}/g, explicitlyMentionedVibhag || "this Vibhag")
-              .replace(/\{ADMIN_PHONE\}/g, "+91 9820785209");
+              .replace(/\{ADMIN_PHONE\}/g, C?.whatsAppHelpline || C?.trust?.phone || "Admin");
           } else {
             // Target specific mentioned vibhag or all assigned vibhags
             const targetAllowedList = cleanExplicit 
@@ -67895,10 +67895,10 @@ function DirectInvitePassView({ C, auth }) {
             <span style={{fontSize:"1.8rem"}}>🏛️</span>
             <div>
               <h1 style={{fontSize:"1.05rem",fontWeight:900,margin:0,letterSpacing:"0.5px",textTransform:"uppercase"}}>
-                Mumbai Meghwal Panchayat
+                {C?.trust?.name || "Community Portal"}
               </h1>
               <div style={{fontSize:".75rem",opacity:0.9,marginTop:2,fontWeight:600}}>
-                {isCert ? "🏆 Education Felicitation 2026 • Official Merit Certificate" : "🏆 Education Felicitation 2026 • Official Invitation Pass"}
+                {isCert ? "🏆 Official Merit Certificate" : "🏆 Official Invitation Pass"}
               </div>
             </div>
           </div>
@@ -67942,7 +67942,7 @@ function DirectInvitePassView({ C, auth }) {
               <div style={{fontSize:"2.2rem",marginBottom:12}}>⚠️</div>
               <h3 style={{fontSize:"1.1rem",color:"#DC2626",margin:"0 0 8px 0"}}>{error}</h3>
               <p style={{fontSize:".85rem",color:"#64748B",marginBottom:20}}>Please check your Transaction ID or contact our helpline for assistance.</p>
-              <a href="https://www.mmp-cwc.com/" style={{display:"inline-block",padding:"10px 20px",background:"#1E293B",color:"white",borderRadius:8,textDecoration:"none",fontSize:".85rem",fontWeight:700}}>
+              <a href={C?.seoCanonical || "/"} style={{display:"inline-block",padding:"10px 20px",background:"#1E293B",color:"white",borderRadius:8,textDecoration:"none",fontSize:".85rem",fontWeight:700}}>
                 ← Go to Community Website
               </a>
             </div>
@@ -67983,7 +67983,7 @@ function DirectInvitePassView({ C, auth }) {
                 </button>
 
                 <a
-                  href="https://www.mmp-cwc.com/"
+                  href={C?.seoCanonical || "/"}
                   style={{
                     padding: "12px 16px",
                     background: "#F1F5F9",
@@ -68006,7 +68006,7 @@ function DirectInvitePassView({ C, auth }) {
 
         {/* Footer */}
         <div style={{background:"#F8FAFC",borderTop:"1px solid #E2E8F0",padding:"12px 16px",textAlign:"center",fontSize:".72rem",color:"#64748B"}}>
-          📞 Committee Helpline: +91 9820785209 / +91 9967821964 • Mumbai Meghwal Panchayat
+          {(C?.whatsAppHelpline || C?.trust?.phone) ? `📞 Helpline: ${C?.whatsAppHelpline || C?.trust?.phone} • ` : ""}{C?.trust?.name || "Community Portal"}
         </div>
 
       </div>
@@ -68113,6 +68113,11 @@ export default function App() {
     if (C) {
       if (typeof window !== "undefined") {
         window.__TRUST_NAME__ = C.trust?.name || "Community Portal";
+        window.__TRUST_SIGNATORIES__ = {
+          president: C.trust?.presidentName || "",
+          secretary: C.trust?.secretaryName || "",
+          treasurer: C.trust?.treasurerName || ""
+        };
         try {
           window.localStorage?.setItem("trust_matrimony_enabled", String(isMatrimonyEnabled(C)));
         } catch (e) {}
