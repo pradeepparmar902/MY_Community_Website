@@ -14973,58 +14973,81 @@ function Donations({ mob, auth, C }) {
     }
   };
 
+  const nextSequentialReceiptNo = () => {
+    const prefix = C.donate?.receiptPrefix || "";
+    const suffix = C.donate?.receiptSuffix || "";
+    const nextNo = parseInt(C.donate?.receiptNextNum, 10) || 1;
+    const incYear = C.donate?.receiptIncYear || false;
+    let yearStr = "";
+    if (incYear) {
+      const y = new Date().getFullYear();
+      yearStr = `${y}-${(y + 1).toString().slice(2)}/`;
+    }
+    return { finalId: `${prefix}${yearStr}${nextNo}${suffix}`, nextNo };
+  };
+
+  const bumpReceiptCounter = async (nextNo) => {
+    const newC = JSON.parse(JSON.stringify(C));
+    if (!newC.donate) newC.donate = {};
+    newC.donate.receiptNextNum = nextNo + 1;
+    if (!C.donate) C.donate = {};
+    C.donate.receiptNextNum = nextNo + 1;
+    await fbSave(newC, auth?.idToken);
+  };
+
   const assignReceiptNumber = async (r) => {
     if (!window.confirm("Assign the next sequential receipt number to this donation? This will increment the counter.")) return;
     try {
-       const prefix = C.donate?.receiptPrefix || "";
-       const suffix = C.donate?.receiptSuffix || "";
-       const nextNo = C.donate?.receiptNextNum || 1;
-       const incYear = C.donate?.receiptIncYear || false;
-       let yearStr = "";
-       if (incYear) {
-          const y = new Date().getFullYear();
-          yearStr = `${y}-${(y+1).toString().slice(2)}/`;
-       }
-       const finalId = `${prefix}${yearStr}${nextNo}${suffix}`;
-       
-       const updated = { ...r, receiptNo: finalId };
-       
-       const targetId = r._docId || r.id;
-       await fbUpdateDonation(targetId, updated, auth?.idToken);
-       
-       const newC = JSON.parse(JSON.stringify(C));
-       if (!newC.donate) newC.donate = {};
-       newC.donate.receiptNextNum = nextNo + 1;
-       
-       // Mutate local C so we don't have to reload the page to get the updated counter
-       if (!C.donate) C.donate = {};
-       C.donate.receiptNextNum = nextNo + 1;
-       
-       await fbSave(newC, auth?.idToken);
-       
-       setData(prev => prev.map(x => (x._docId && x._docId === r._docId) || (!x._docId && x.id === r.id) ? updated : x));
-       alert(`Receipt number ${finalId} assigned successfully!`);
+      const { finalId, nextNo } = nextSequentialReceiptNo();
+      let updated = { ...r, receiptNo: finalId, receiptUrl: "" };
+
+      try {
+        const blob = await generateReceiptPDF(updated, C, "blob");
+        if (blob) {
+          const safeId = finalId.replace(/\//g, "-");
+          const file = new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" });
+          const url = await fbUploadPublicFile(file, auth?.idToken, "donations");
+          updated.receiptUrl = url;
+        }
+      } catch (errPdf) {
+        console.warn("Receipt PDF upload skipped; will render live on View/Download:", errPdf);
+      }
+
+      const targetId = r._docId || r.id;
+      await fbUpdateDonation(targetId, updated, auth?.idToken);
+      await bumpReceiptCounter(nextNo);
+
+      setData(prev => prev.map(x => (x._docId && x._docId === r._docId) || (!x._docId && x.id === r.id) ? updated : x));
+      alert(`Receipt number ${finalId} assigned successfully!`);
     } catch (e) {
-       alert("Failed to assign receipt number: " + e.message);
+      alert("Failed to assign receipt number: " + e.message);
     }
   };
-
-
-
 
   const handleStatusChange = async (r, newStatus) => {
     try {
       let updated = { ...r, status: newStatus };
+      let assignedNextNo = null;
       if (newStatus === "Verified" && r.status !== "Verified") {
+        if (!updated.receiptNo) {
+          const { finalId, nextNo } = nextSequentialReceiptNo();
+          updated.receiptNo = finalId;
+          assignedNextNo = nextNo;
+        }
+        updated.receiptUrl = "";
         try {
           const blob = await generateReceiptPDF(updated, C, "blob");
           if (blob) {
-            const file = new File([blob], `Receipt_${r.id}.pdf`, { type: "application/pdf" });
+            const safeId = (updated.receiptNo || r.id).replace(/\//g, "-");
+            const file = new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" });
             const url = await fbUploadPublicFile(file, auth?.idToken, "donations");
             updated.receiptUrl = url;
           }
         } catch(err) {
           console.error("Failed to generate and upload initial PDF:", err);
+        }
+        if (assignedNextNo !== null) {
+          await bumpReceiptCounter(assignedNextNo);
         }
       }
       if (r._docId) {
@@ -15438,6 +15461,8 @@ function Donations({ mob, auth, C }) {
               </td>
               <td style={{padding:"10px 12px"}}>
                 <select value={r.status || "Pending"} onChange={(e) => handleStatusChange(r, e.target.value)} style={{fontSize:".72rem",padding:"3px 6px",borderRadius:6,border:"1px solid var(--bd)",fontWeight:600,background:r.status==="Verified"?"#EDFAF1":r.status==="Rejected"?"#FEF0EF":"#FEF9EC",color:r.status==="Verified"?"#1A7A3E":r.status==="Rejected"?"#C0392B":"#C8860A",cursor:"pointer",outline:"none"}}>
+                  <option value="Pending Verification">Pending Verification</option>
+                  <option value="Submitted (Awaiting Verification)">Submitted (Awaiting Verification)</option>
                   <option value="Pending (Payment Link)">Pending (Payment Link)</option>
                   <option value="Pending">Pending</option>
                   <option value="Verified">Verified</option>
