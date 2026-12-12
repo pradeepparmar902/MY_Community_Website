@@ -4166,30 +4166,32 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                       </p>
                     )}
 
-                    {/* Direct UPI Deep Link + Copy UPI ID */}
+                    {/* Direct UPI Deep Link (hidden by default unless enabled in Admin for Merchant UPI) + Copy UPI ID */}
                     {hasUpiId && (
                       <div style={{marginTop:18,display:"flex",flexDirection:"column",alignItems:"center",gap:10}}>
-                        <a
-                          href={upiLink}
-                          style={{
-                            display:"inline-flex",
-                            alignItems:"center",
-                            justifyContent:"center",
-                            gap:8,
-                            width:"100%",
-                            maxWidth:360,
-                            padding:"13px 20px",
-                            borderRadius:12,
-                            background:"linear-gradient(135deg,#16A34A,#15803D)",
-                            color:"white",
-                            fontWeight:700,
-                            fontSize:".92rem",
-                            textDecoration:"none",
-                            boxShadow:"0 8px 20px rgba(22,163,74,.28)"
-                          }}
-                        >
-                          <span>📲</span> Pay Rs.{final.toLocaleString()} via UPI App (GPay / BHIM / PhonePe)
-                        </a>
+                        {Boolean(d.showUpiAppButton) && (
+                          <a
+                            href={upiLink}
+                            style={{
+                              display:"inline-flex",
+                              alignItems:"center",
+                              justifyContent:"center",
+                              gap:8,
+                              width:"100%",
+                              maxWidth:360,
+                              padding:"13px 20px",
+                              borderRadius:12,
+                              background:"linear-gradient(135deg,#16A34A,#15803D)",
+                              color:"white",
+                              fontWeight:700,
+                              fontSize:".92rem",
+                              textDecoration:"none",
+                              boxShadow:"0 8px 20px rgba(22,163,74,.28)"
+                            }}
+                          >
+                            <span>📲</span> Pay Rs.{final.toLocaleString()} via UPI App (GPay / BHIM / PhonePe)
+                          </a>
+                        )}
 
                         <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"white",border:"1px solid #CBD5E1",borderRadius:10,padding:"7px 12px",fontSize:".82rem",flexWrap:"wrap",justifyContent:"center"}}>
                           <span style={{color:"var(--mu)"}}>UPI ID:</span>
@@ -24141,6 +24143,16 @@ function PaymentSettings({ mob, C, setC, auth }) {
                       ta
                       help="Shown to donors on the QR scanner & UPI payment screen."
                     />
+                    <div className="cf" style={{marginBottom:12}}>
+                      <label style={{display:"inline-flex",alignItems:"center",gap:8,cursor:"pointer",fontSize:".8rem",fontWeight:600,color:"var(--dt)"}}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.donate?.showUpiAppButton)}
+                          onChange={e => upd("donate.showUpiAppButton", e.target.checked)}
+                        />
+                        Show "Pay via UPI App" direct link button (enable only for Merchant / Bank Gateway UPI IDs)
+                      </label>
+                    </div>
 
                     <div className="cf" style={{marginBottom:0}}>
                       <label className="cl">Upload QR Scanner Image (Optional if UPI ID is set)</label>
