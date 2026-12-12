@@ -488,6 +488,15 @@ const getFB = () => {
     bucket: effectiveBucket?.trim() || "mmp-cwc-new.firebasestorage.app"
   };
 };
+const isMatrimonyEnabled = () => {
+  if (import.meta.env.VITE_DISABLE_MATRIMONY === "true") return false;
+  if (typeof window !== "undefined") {
+    const host = (window.location.hostname || "").toLowerCase();
+    if (host.includes("vdiyagohil") || host.includes("vidyagohil")) return false;
+  }
+  return true;
+};
+
 const FS_URL  = () => `${import.meta.env.VITE_API_BASE_URL || '/api.php'}/content/main`;
 const AUTH_URL= () => `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${getFB().apiKey}`;
 const STG_URL = () => `https://firebasestorage.googleapis.com/v0/b/${getFB().bucket}/o`;
@@ -2789,10 +2798,12 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                 {lang==="en" ? item.label : item.labelGu}
               </button>
             ))}
-            <button onClick={()=>{window.location.hash="#/matrimony"}}
-              style={{background:"#FFF4EC",border:"1px solid #FDBA74",cursor:"pointer",padding:"6px 11px",fontSize:".82rem",fontWeight:700,color:"#C2410C",borderRadius:6,transition:"all .2s",whiteSpace:"nowrap",marginLeft:4}}>
-              💍 {lang==="en" ? "Matrimony" : "લગ્ન પરિચય"}
-            </button>
+            {isMatrimonyEnabled() && (
+              <button onClick={()=>{window.location.hash="#/matrimony"}}
+                style={{background:"#FFF4EC",border:"1px solid #FDBA74",cursor:"pointer",padding:"6px 11px",fontSize:".82rem",fontWeight:700,color:"#C2410C",borderRadius:6,transition:"all .2s",whiteSpace:"nowrap",marginLeft:4}}>
+                💍 {lang==="en" ? "Matrimony" : "લગ્ન પરિચય"}
+              </button>
+            )}
           </div>
         )}
 
@@ -2849,11 +2860,13 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                   {lang==="en" ? item.label : item.labelGu}
                 </button>
               ))}
-              <button onClick={()=>{setDrawer(false);window.location.hash="#/matrimony"}}
-                style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"12px 14px",background:"#FFF4EC",border:"1px solid #FDBA74",borderRadius:10,cursor:"pointer",fontSize:".92rem",fontWeight:700,color:"#C2410C",marginTop:6,textAlign:"left"}}>
-                <span>💍</span>
-                {lang==="en" ? "Matrimony Portal" : "લગ્ન પરિચય પોર્ટલ"}
-              </button>
+              {isMatrimonyEnabled() && (
+                <button onClick={()=>{setDrawer(false);window.location.hash="#/matrimony"}}
+                  style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"12px 14px",background:"#FFF4EC",border:"1px solid #FDBA74",borderRadius:10,cursor:"pointer",fontSize:".92rem",fontWeight:700,color:"#C2410C",marginTop:6,textAlign:"left"}}>
+                  <span>💍</span>
+                  {lang==="en" ? "Matrimony Portal" : "લગ્ન પરિચય પોર્ટલ"}
+                </button>
+              )}
             </div>
 
             {/* Bottom action buttons */}
@@ -10036,7 +10049,7 @@ const ANAV = [
   {id:"profile",icon:"👤",label:"My Profile"},
   {id:"meritlist",label:"Reports & Lists",icon:"📊"},
   {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"},
-  {id:"matrimony",label:"Matrimony Admin",icon:"💍"}
+  ...(isMatrimonyEnabled() ? [{id:"matrimony",label:"Matrimony Admin",icon:"💍"}] : [])
 ];
 
 const ADMIN_MANUAL_DATA = {

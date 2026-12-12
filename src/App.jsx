@@ -2,7 +2,17 @@ import { useEffect, useState } from 'react'
 import CharitableTrust from './CharitableTrust'
 import MatrimonyPage from './matrimony/MatrimonyPage'
 
+const isMatrimonyEnabled = () => {
+  if (import.meta.env.VITE_DISABLE_MATRIMONY === 'true') return false
+  if (typeof window !== 'undefined') {
+    const host = (window.location.hostname || '').toLowerCase()
+    if (host.includes('vdiyagohil') || host.includes('vidyagohil')) return false
+  }
+  return true
+}
+
 const isMatrimonyRoute = () => {
+  if (!isMatrimonyEnabled()) return false
   if (typeof window === 'undefined') return false
   const hash = (window.location.hash || '').toLowerCase()
   const path = (window.location.pathname || '').toLowerCase()
