@@ -3489,14 +3489,20 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
           upiId: cleanUpiId,
           status: "Pending Verification"
         });
-        const resDocId = await fbSubmitDonation(record, globalAuthToken);
+        let resDocId = null;
+        try {
+          resDocId = await fbSubmitDonation(record, globalAuthToken);
+        } catch (primaryErr) {
+          console.warn("Primary donation save failed, retrying on Hostinger fallback:", primaryErr);
+          resDocId = await fbSubmitDonation(record, globalAuthToken, "hostinger");
+        }
         setSavedDonation(record);
         setSavedDocId(typeof resDocId === "string" ? resDocId : null);
         setQrView(hasUploadedQr ? "uploaded" : "dynamic");
         setStep(2);
       } catch (errSave) {
         console.error(errSave);
-        setFormErr("Unable to submit donation details right now. Please try again.");
+        setFormErr(`Unable to submit donation details: ${errSave?.message || "Please try again."}`);
       } finally {
         setSubmitting(false);
       }
