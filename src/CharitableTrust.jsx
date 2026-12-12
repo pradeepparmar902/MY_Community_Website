@@ -14884,6 +14884,8 @@ function Donations({ mob, auth, C }) {
   const [selectedBulkProgram, setSelectedBulkProgram] = useState("");
   const [data, setData] = useState([]);
   const [previewUrl, setPreviewUrl] = useState(null);
+  const [previewRecord, setPreviewRecord] = useState(null);
+  const [sharingState, setSharingState] = useState("");
   const [loading, setLoading] = useState(true);
   const [showAddOfflineModal, setShowAddOfflineModal] = useState(false);
 
@@ -14956,6 +14958,7 @@ function Donations({ mob, auth, C }) {
   const generateReceipt = async (r, action) => {
     if (r.receiptUrl) {
       if (action === 'view') {
+        setPreviewRecord(r);
         setPreviewUrl(r.receiptUrl);
       } else {
         const link = document.createElement("a");
@@ -14969,7 +14972,118 @@ function Donations({ mob, auth, C }) {
     }
     const url = await generateReceiptPDF(r, C, action);
     if (url && action === 'view') {
+      setPreviewRecord(r);
       setPreviewUrl(url);
+    }
+  };
+
+  const ensureReceiptPublicUrl = async (r) => {
+    if (r.receiptUrl && /^https?:\/\//i.test(r.receiptUrl)) return r.receiptUrl;
+    try {
+      const blob = await generateReceiptPDF(r, C, "blob");
+      if (!blob) return "";
+      const safeId = (r.receiptNo || r.id).replace(/\//g, "-");
+      const file = new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" });
+      const url = await fbUploadPublicFile(file, auth?.idToken, "donations");
+      if (url) {
+        const updated = { ...r, receiptUrl: url };
+        const targetId = r._docId || r.id;
+        await fbUpdateDonation(targetId, updated, auth?.idToken).catch(() => {});
+        setData(prev => prev.map(x => (x._docId && x._docId === r._docId) || (!x._docId && x.id === r.id) ? updated : x));
+        setPreviewRecord(prev => (prev && ((prev._docId && prev._docId === r._docId) || prev.id === r.id)) ? updated : prev);
+        return url;
+      }
+    } catch (err) {
+      console.warn("Could not upload receipt for share link:", err);
+    }
+    return "";
+  };
+
+  const buildShareText = (r, linkUrl) => {
+    const trustName = C?.trust?.name || "Charitable Trust";
+    const lines = [
+      `Namaste ${r.name || "Donor"},`,
+      `Thank you for your generous donation of Rs.${(parseFloat(r.amount) || 0).toLocaleString()} towards ${r.program || "General"} (${trustName}).`,
+      `Receipt No.: ${r.receiptNo || r.id}`,
+      `Date: ${r.date || ""}`,
+      r.paymentMode ? `Payment Mode: ${r.paymentMode}` : "",
+      linkUrl ? `\nDownload Receipt PDF:\n${linkUrl}` : ""
+    ].filter(Boolean);
+    return lines.join("\n");
+  };
+
+  const handleShareReceipt = async (r, channel) => {
+    if (!r) return;
+    const trustName = C?.trust?.name || "Charitable Trust";
+    const safeId = (r.receiptNo || r.id).replace(/\//g, "-");
+    const subject = `Donation Receipt ${r.receiptNo || r.id} - ${trustName}`;
+
+    try {
+      setSharingState(channel);
+
+      if (channel === "native") {
+        const blob = await generateReceiptPDF(r, C, "blob");
+        const pdfFile = blob ? new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" }) : null;
+        if (pdfFile && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            title: subject,
+            text: buildShareText(r, ""),
+            files: [pdfFile]
+          });
+          setSharingState("");
+          return;
+        }
+        const linkUrl = await ensureReceiptPublicUrl(r);
+        if (navigator.share) {
+          await navigator.share({
+            title: subject,
+            text: buildShareText(r, linkUrl),
+            url: linkUrl || undefined
+          });
+          setSharingState("");
+          return;
+        }
+        // Fallback on desktop browsers without Web Share API: download PDF + copy text
+        await generateReceipt(r, "download");
+        const fallbackText = buildShareText(r, linkUrl);
+        try { await navigator.clipboard.writeText(fallbackText); } catch (e) {}
+        alert("PDF downloaded and receipt message copied to clipboard — you can now paste/attach it in WhatsApp, Email, or any app.");
+        setSharingState("");
+        return;
+      }
+
+      const linkUrl = await ensureReceiptPublicUrl(r);
+      const messageText = buildShareText(r, linkUrl);
+
+      if (channel === "whatsapp") {
+        let digits = String(r.phone || r.mobile || "").replace(/\D/g, "");
+        if (digits.length === 10) digits = `91${digits}`;
+        const waUrl = digits
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(messageText)}`
+          : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+        window.open(waUrl, "_blank", "noopener,noreferrer");
+      } else if (channel === "email") {
+        const to = encodeURIComponent((r.email || "").trim());
+        const mailUrl = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
+        window.location.href = mailUrl;
+      } else if (channel === "copy") {
+        const toCopy = linkUrl || messageText;
+        try {
+          await navigator.clipboard.writeText(toCopy);
+          setSharingState("copied");
+          setTimeout(() => setSharingState(""), 2000);
+          return;
+        } catch (e) {
+          window.prompt("Copy receipt link:", toCopy);
+        }
+      }
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.error("Share failed:", err);
+        alert("Unable to share receipt: " + (err.message || err));
+      }
+    } finally {
+      if (channel !== "copy") setSharingState("");
     }
   };
 
@@ -15476,6 +15590,7 @@ function Donations({ mob, auth, C }) {
                   )}
                   <button onClick={()=>generateReceipt(r, 'view')} style={{padding:"4px 9px",borderRadius:6,background:"#EDFAF1",border:"none",color:"#1A7A3E",cursor:"pointer",fontSize:".72rem",fontWeight:600}}>View</button>
                   <button onClick={()=>generateReceipt(r, 'download')} style={{padding:"4px 9px",borderRadius:6,background:"#FFF4EC",border:"none",color:"var(--sf)",cursor:"pointer",fontSize:".72rem",fontWeight:600}}>Download</button>
+                  <button onClick={()=>generateReceipt(r, 'view')} style={{padding:"4px 9px",borderRadius:6,background:"#E0F2FE",border:"none",color:"#0369A1",cursor:"pointer",fontSize:".72rem",fontWeight:600}} title="Share via WhatsApp, Email, or Apps">📤 Share</button>
                   {r.status === "Verified" && (
                     <button onClick={()=>handleRegenerate(r)} style={{padding:"4px 9px",borderRadius:6,background:"#FEECEC",border:"none",color:"#D93025",cursor:"pointer",fontSize:".72rem",fontWeight:600}}>Regenerate</button>
                   )}
@@ -15589,10 +15704,63 @@ function Donations({ mob, auth, C }) {
 
       {previewUrl && (
         <div style={{position:"fixed", inset:0, background:"rgba(0,0,0,0.6)", zIndex:99999, display:"flex", alignItems:"center", justifyContent:"center", padding: "4vh 4vw"}}>
-          <div style={{background:"white", borderRadius: 16, width:"100%", maxWidth: 900, height:"100%", display:"flex", flexDirection:"column", overflow:"hidden", boxShadow:"0 20px 40px rgba(0,0,0,0.4)"}}>
-            <div style={{padding:"16px 24px", display:"flex", justifyContent:"space-between", alignItems:"center", borderBottom:"1px solid var(--bd)", background:"#F8F9FA"}}>
-              <div style={{fontWeight:700, fontSize:"1.2rem", color:"var(--dt)"}}>Receipt Preview</div>
-              <button onClick={()=>setPreviewUrl(null)} style={{background:"#E8EAED", border:"none", color:"var(--dt)", cursor:"pointer", fontSize:"1.4rem", width:36, height:36, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:"bold"}}>&times;</button>
+          <div style={{background:"white", borderRadius: 16, width:"100%", maxWidth: 920, height:"100%", display:"flex", flexDirection:"column", overflow:"hidden", boxShadow:"0 20px 40px rgba(0,0,0,0.4)"}}>
+            <div style={{padding:"14px 20px", display:"flex", justifyContent:"space-between", alignItems:"center", gap:12, flexWrap:"wrap", borderBottom:"1px solid var(--bd)", background:"#F8F9FA"}}>
+              <div>
+                <div style={{fontWeight:700, fontSize:"1.15rem", color:"var(--dt)"}}>Receipt Preview</div>
+                {previewRecord && (
+                  <div style={{fontSize:".76rem", color:"var(--mu)", marginTop:2}}>
+                    {previewRecord.name} · <strong>{previewRecord.receiptNo || previewRecord.id}</strong> · Rs.{(parseFloat(previewRecord.amount)||0).toLocaleString()}
+                  </div>
+                )}
+              </div>
+              <div style={{display:"flex", alignItems:"center", gap:8, flexWrap:"wrap"}}>
+                {previewRecord && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingState) && sharingState !== "copied"}
+                      onClick={() => handleShareReceipt(previewRecord, "whatsapp")}
+                      style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#16A34A", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                    >
+                      {sharingState === "whatsapp" ? "Preparing..." : "💬 WhatsApp"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingState) && sharingState !== "copied"}
+                      onClick={() => handleShareReceipt(previewRecord, "email")}
+                      style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#2563EB", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                    >
+                      {sharingState === "email" ? "Preparing..." : "✉️ Email"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingState) && sharingState !== "copied"}
+                      onClick={() => handleShareReceipt(previewRecord, "native")}
+                      style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#0D4B5E", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                      title="Share PDF directly to WhatsApp, Gmail, Telegram, or other apps"
+                    >
+                      {sharingState === "native" ? "Preparing..." : "📤 Share App"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingState) && sharingState !== "copied"}
+                      onClick={() => handleShareReceipt(previewRecord, "copy")}
+                      style={{padding:"7px 12px", borderRadius:8, border:"1px solid var(--bd)", background:sharingState==="copied"?"#DCFCE7":"white", color:sharingState==="copied"?"#166534":"var(--dt)", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                    >
+                      {sharingState === "copied" ? "✓ Link Copied" : "🔗 Copy Link"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => generateReceipt(previewRecord, "download")}
+                      style={{padding:"7px 12px", borderRadius:8, border:"1px solid #FDBA74", background:"#FFF4EC", color:"var(--sf)", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                    >
+                      ⬇️ Download
+                    </button>
+                  </>
+                )}
+                <button onClick={()=>{setPreviewUrl(null);setPreviewRecord(null);setSharingState("");}} style={{background:"#E8EAED", border:"none", color:"var(--dt)", cursor:"pointer", fontSize:"1.4rem", width:36, height:36, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontWeight:"bold"}}>&times;</button>
+              </div>
             </div>
             <div style={{flex:1,overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",background:"#F5F5F5"}}>
               <iframe src={previewUrl} style={{width:"100%", height:"100%", border:"none", borderRadius:"0 0 16px 16px"}} title="Receipt Preview" />
