@@ -15607,7 +15607,8 @@ function Donations({ mob, auth, C }) {
           label: f.label || fKey,
           isAmount: lk.includes("amount"),
           isPan: lk === "pan" || lk.includes("pan number") || lk.includes("pan no"),
-          isFile: f.type === "file" || f.type === "image"
+          isFile: f.type === "file" || f.type === "image",
+          fieldDef: f
         };
       });
       if (!cols.some(c => c.isAmount)) {
@@ -16142,50 +16143,39 @@ function Donations({ mob, auth, C }) {
             </div>
 
             <div style={{padding:"18px 22px", overflowY:"auto", flex:1}}>
-              {/* Transaction & Receipt Section */}
-              <div style={{fontSize:".78rem", fontWeight:800, color:"var(--dt)", textTransform:"uppercase", letterSpacing:.5, marginBottom:10}}>
-                Receipt &amp; Transaction Details
+              {/* Read-Only Receipt & Transaction Summary */}
+              <div style={{fontSize:".75rem", fontWeight:800, color:"var(--mu)", textTransform:"uppercase", letterSpacing:.5, marginBottom:8}}>
+                🔒 Receipt &amp; Transaction Details (Read-Only)
               </div>
-              <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(190px, 1fr))", gap:12, marginBottom:20, background:"#F8FAFC", padding:14, borderRadius:10, border:"1px solid #E2E8F0"}}>
+              <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(150px, 1fr))", gap:10, marginBottom:18, background:"#F1F5F9", padding:"12px 14px", borderRadius:10, border:"1px solid #CBD5E1"}}>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Receipt No.</label>
-                  <input type="text" value={editDraft.receiptNo} onChange={e => setEditDraft(p => ({...p, receiptNo: e.target.value}))} placeholder="e.g. VGCT2026-27/1" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Receipt No.</div>
+                  <div style={{fontSize:".83rem", fontWeight:700, color:"var(--dt)", fontFamily:"monospace", marginTop:2}}>{editDraft.receiptNo || "—"}</div>
                 </div>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Receipt Date</label>
-                  <input type="text" value={editDraft.receiptDate} onChange={e => setEditDraft(p => ({...p, receiptDate: e.target.value}))} placeholder="e.g. 12 Dec 2026" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Receipt Date</div>
+                  <div style={{fontSize:".83rem", fontWeight:600, color:"var(--dt)", marginTop:2}}>{editDraft.receiptDate || "—"}</div>
                 </div>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Transaction / UTR No.</label>
-                  <input type="text" value={editDraft.txnNo} onChange={e => setEditDraft(p => ({...p, txnNo: e.target.value}))} placeholder="UTR / Razorpay Txn ID" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Transaction / UTR No.</div>
+                  <div style={{fontSize:".83rem", fontWeight:600, color:"var(--dt)", fontFamily:"monospace", marginTop:2}}>{editDraft.txnNo || "—"}</div>
                 </div>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Transaction Date</label>
-                  <input type="text" value={editDraft.transactionDate} onChange={e => setEditDraft(p => ({...p, transactionDate: e.target.value}))} placeholder="e.g. 12 Dec 2026" style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Transaction Date</div>
+                  <div style={{fontSize:".83rem", fontWeight:600, color:"var(--dt)", marginTop:2}}>{editDraft.transactionDate || "—"}</div>
                 </div>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Payment Mode</label>
-                  <select value={editDraft.paymentMode} onChange={e => setEditDraft(p => ({...p, paymentMode: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}>
-                    <option value="Manual UPI">Manual UPI</option>
-                    <option value="Razorpay">Razorpay</option>
-                    <option value="Razorpay Link">Razorpay Link</option>
-                    <option value="Offline">Offline</option>
-                    <option value="Cash">Cash</option>
-                    <option value="Cheque">Cheque</option>
-                    <option value="NEFT / Bank Transfer">NEFT / Bank Transfer</option>
-                  </select>
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Payment Mode</div>
+                  <div style={{fontSize:".83rem", fontWeight:700, color:"#0D4B5E", marginTop:2}}>{editDraft.paymentMode || "—"}</div>
                 </div>
                 <div>
-                  <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Status</label>
-                  <select value={editDraft.status} onChange={e => setEditDraft(p => ({...p, status: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}>
-                    <option value="Pending Verification">Pending Verification</option>
-                    <option value="Submitted (Awaiting Verification)">Submitted (Awaiting Verification)</option>
-                    <option value="Pending (Payment Link)">Pending (Payment Link)</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Verified">Verified</option>
-                    <option value="Rejected">Rejected</option>
-                  </select>
+                  <div style={{fontSize:".68rem", fontWeight:700, color:"#64748B", textTransform:"uppercase"}}>Status</div>
+                  <div style={{fontSize:".83rem", fontWeight:700, color:editDraft.status==="Verified"?"#15803D":"#B45309", marginTop:2}}>{editDraft.status || "Pending"}</div>
                 </div>
+              </div>
+
+              {/* Editable Amount & PAN */}
+              <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(210px, 1fr))", gap:12, marginBottom:16}}>
                 <div>
                   <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>Amount (Rs.)</label>
                   <input type="number" value={editDraft.amount} onChange={e => setEditDraft(p => ({...p, amount: e.target.value}))} style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}} />
@@ -16196,22 +16186,85 @@ function Donations({ mob, auth, C }) {
                 </div>
               </div>
 
-              {/* Dynamic Form Fields */}
+              {/* Dynamic Form Fields (with matching Form Dropdowns & Field Types) */}
               <div style={{fontSize:".78rem", fontWeight:800, color:"var(--dt)", textTransform:"uppercase", letterSpacing:.5, marginBottom:10}}>
                 Donor &amp; Form Fields
               </div>
               <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(210px, 1fr))", gap:12, marginBottom:16}}>
-                {dynamicFormCols.filter(col => !col.isAmount && !col.isPan).map(col => (
-                  <div key={col.key}>
-                    <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>{col.label}</label>
-                    <input
-                      type="text"
-                      value={editDraft.dynValues?.[col.key] ?? ""}
-                      onChange={e => setEditDraft(p => ({...p, dynValues: {...(p.dynValues || {}), [col.key]: e.target.value}}))}
-                      style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}}
-                    />
-                  </div>
-                ))}
+                {dynamicFormCols.filter(col => !col.isAmount && !col.isPan).map(col => {
+                  const fDef = col.fieldDef;
+                  const val = editDraft.dynValues?.[col.key] ?? "";
+                  const setVal = (newVal, extraMap = {}) => {
+                    setEditDraft(p => ({
+                      ...p,
+                      dynValues: { ...(p.dynValues || {}), [col.key]: newVal, ...extraMap }
+                    }));
+                  };
+                  return (
+                    <div key={col.key} style={{gridColumn:(fDef?.type === "address" || fDef?.type === "textarea") ? "1/-1" : "auto"}}>
+                      <label style={{display:"block", fontSize:".74rem", fontWeight:700, color:"var(--dt)", marginBottom:4}}>{col.label}</label>
+                      {fDef?.type === "dropdown" ? (
+                        <SearchableDropdown
+                          value={val}
+                          allowOther={Boolean(fDef.allowOther)}
+                          options={resolveMasterDataOptions(fDef.options, C?.masterTables)}
+                          masterTables={C?.masterTables}
+                          placeholder={fDef.placeholder || `-- Select ${col.label} --`}
+                          onChange={(picked) => {
+                            const autoPop = getMasterDataAutoPopulate(fDef.options, picked, C, fDef) || {};
+                            setVal(picked, autoPop);
+                          }}
+                        />
+                      ) : fDef?.type === "radio" ? (
+                        <select
+                          value={val}
+                          onChange={e => setVal(e.target.value)}
+                          style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}
+                        >
+                          <option value="">-- Select {col.label} --</option>
+                          {resolveMasterDataOptions(fDef.options, C?.masterTables).map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : fDef?.type === "gender" ? (
+                        <select
+                          value={val}
+                          onChange={e => setVal(e.target.value)}
+                          style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}
+                        >
+                          <option value="">-- Select Gender --</option>
+                          <option value="Male">Male</option>
+                          <option value="Female">Female</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      ) : !fDef && col.key === "program" ? (
+                        <select
+                          value={val}
+                          onChange={e => setVal(e.target.value)}
+                          style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", background:"white"}}
+                        >
+                          {(C?.donate?.programs || ["General","Education","Healthcare","Women","Environment","Relief"]).map(p => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </select>
+                      ) : fDef?.type === "address" || fDef?.type === "textarea" ? (
+                        <textarea
+                          rows={2}
+                          value={val}
+                          onChange={e => setVal(e.target.value)}
+                          style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit", resize:"vertical"}}
+                        />
+                      ) : (
+                        <input
+                          type={fDef?.type === "date" ? "date" : "text"}
+                          value={val}
+                          onChange={e => setVal(e.target.value)}
+                          style={{width:"100%", padding:"8px 10px", borderRadius:7, border:"1px solid #CBD5E1", fontSize:".83rem", fontFamily:"inherit"}}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <label style={{display:"inline-flex", alignItems:"center", gap:8, fontSize:".8rem", fontWeight:600, color:"var(--dt)", cursor:"pointer"}}>
@@ -16235,15 +16288,6 @@ function Donations({ mob, auth, C }) {
                     const nextCustom = { ...(r.customFormData || {}) };
                     let updated = {
                       ...r,
-                      receiptNo: editDraft.receiptNo.trim(),
-                      receiptDate: editDraft.receiptDate.trim(),
-                      utr: editDraft.txnNo.trim(),
-                      razorpay_payment_id: editDraft.txnNo.trim() || r.razorpay_payment_id || "",
-                      transactionDate: editDraft.transactionDate.trim(),
-                      date: editDraft.transactionDate.trim() || r.date || "",
-                      paymentMode: editDraft.paymentMode,
-                      isOffline: editDraft.paymentMode === "Offline" || editDraft.paymentMode === "Cash" || editDraft.paymentMode === "Cheque",
-                      status: editDraft.status,
                       amount: parseFloat(editDraft.amount) || 0,
                       pan: editDraft.pan.trim().toUpperCase(),
                       receiptUrl: ""
