@@ -39887,11 +39887,12 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
       rawTemplateText = activeTemplate?.text || defaultApprovedTpl;
     }
 
-    const baseUrl = `${C.whatsAppPortalUrl || "https://www.mmp-cwc.com/"}`.replace(/\/?$/, '');
+  const dynOrigin = (typeof window !== "undefined" ? window.location.origin : "");
+  const baseUrl = `${C.whatsAppPortalUrl || C.seoCanonical || dynOrigin}`.replace(/\/?$/, '');
     const certUrl = `${baseUrl}/?cert=${encodeURIComponent(rTxn || "")}`;
     const inviteUrl = `${baseUrl}/?invite=${encodeURIComponent(rTxn || "")}`;
     const defaultUrl = (selectedTplId === "tpl_cert_notice" || activeTemplate?.name?.toLowerCase().includes("certificate")) ? certUrl : inviteUrl;
-    const portalName = C.trust?.name || "Mumbai Meghwal Panchayat & Vidya Gohil Trust";
+    const portalName = C.trust?.name || "Community Portal";
     const evTitle = event?.title || r.eventName || r.eventTitle || r.eventId || "Event";
     const evDate = event?.date ? `${event.date} ${event.month || ''}`.trim() : (r.Date || r.eventDate || "2026");
     const evVenue = event?.location || r.location || r.venue || "Mumbai";
@@ -45109,12 +45110,13 @@ function WhatsAppApplicantMessengerModal({ reg, onClose, C, auth, onLogSent, all
       if (recV && recV !== 'All Vibhags') chosenVibhag = recV;
     }
     const evIdQueryStr = currentEventObj?.id ? `&ev=${encodeURIComponent(currentEventObj.id)}` : '';
-    const baseUrl = `${C.whatsAppPortalUrl || "https://www.mmp-cwc.com/"}`.replace(/\/?$/, '');
+  const dynOrigin = (typeof window !== "undefined" ? window.location.origin : "");
+  const baseUrl = `${C.whatsAppPortalUrl || C.seoCanonical || dynOrigin}`.replace(/\/?$/, '');
     const certUrl = `${baseUrl}/?cert=${encodeURIComponent(rTxn || "")}${evIdQueryStr}`;
     const inviteUrl = `${baseUrl}/?invite=${encodeURIComponent(rTxn || "")}${evIdQueryStr}`;
     const activeDocId = docOverrideArg !== undefined ? (docOverrideArg && docOverrideArg !== 'invite' && docOverrideArg !== 'cert' ? docOverrideArg : null) : (reg.customDocId || (selectedDocToCopy && selectedDocToCopy !== 'invite' && selectedDocToCopy !== 'cert' ? selectedDocToCopy : null));
     const docUrl = activeDocId ? `${baseUrl}/?doc=${encodeURIComponent(activeDocId)}&pass=${encodeURIComponent(rTxn || "")}${evIdQueryStr}` : null;
-    const portalName = C.trust?.name || "Mumbai Meghwal Panchayat & Vidya Gohil Trust";
+    const portalName = C.trust?.name || "Community Portal";
 
     const evTitle = eventObj?.title || reg.eventName || reg.eventTitle || reg.eventId || "Event";
     const evDate = eventObj?.date ? `${eventObj.date} ${eventObj.month || ''}`.trim() : (reg.Date || reg.eventDate || "2026");
@@ -52362,7 +52364,7 @@ function AdminCertificates({ mob, C, setC, auth }) {
               {/* Template Items */}
               <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:12}}>
                 {(activeEvent.pdfTemplates || []).map((tpl, tplIdx) => {
-                  const directUrl = `https://www.mmp-cwc.com/?doc=${tpl.id}&pass={TXN_ID}`;
+                  const directUrl = `${(C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "")}/?doc=${tpl.id}&pass={TXN_ID}`;
                   return (
                     <div key={tpl.id} style={{background:"white",padding:"12px 14px",borderRadius:8,border:"1px solid #CBD5E1",display:"flex",flexDirection:"column",gap:8,boxShadow:"0 1px 4px rgba(0,0,0,0.04)"}}>
                       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
@@ -52659,7 +52661,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
 
     let lines = [];
     lines.push("=".repeat(80));
-    lines.push("🏛️  MUMBAI MEGHWAL PANCHAYAT (CENTRAL WORKING COMMITTEE)");
+    lines.push(`🏛️  ${(C?.trust?.name || "Community Portal").toUpperCase()}`);
     lines.push("OFFICIAL SUB-WORKSPACE WHATSAPP DISPATCH & VERIFICATION AUDIT TRAIL");
     lines.push("=".repeat(80));
     lines.push(`📁 WORKSPACE: ${wsTitle}`);
@@ -52745,7 +52747,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
     }
 
     lines.push("=".repeat(80));
-    lines.push("END OF AUDIT LOG • MUMBAI MEGHWAL PANCHAYAT");
+    lines.push(`END OF AUDIT LOG • ${(C?.trust?.name || "Community Portal").toUpperCase()}`);
     lines.push("=".repeat(80));
 
     const finalReport = lines.join("\n");
@@ -55725,7 +55727,7 @@ This cannot be undone.`)) return;
               {/* Template Items */}
               <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:12}}>
                 {(activeEvent.pdfTemplates || []).map((tpl, tplIdx) => {
-                  const directUrl = `https://www.mmp-cwc.com/?doc=${tpl.id}&pass={TXN_ID}`;
+                  const directUrl = `${(C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "")}/?doc=${tpl.id}&pass={TXN_ID}`;
                   return (
                     <div key={tpl.id} style={{background:"white",padding:"12px 14px",borderRadius:8,border:"1px solid #CBD5E1",display:"flex",flexDirection:"column",gap:8,boxShadow:"0 1px 4px rgba(0,0,0,0.04)"}}>
                       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
@@ -57889,7 +57891,7 @@ This cannot be undone.`)) return;
               {/* Template Items */}
               <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:12}}>
                 {(activeEvent.pdfTemplates || []).map((tpl, tplIdx) => {
-                  const directUrl = `https://www.mmp-cwc.com/?doc=${tpl.id}&pass={TXN_ID}`;
+                  const directUrl = `${(C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "")}/?doc=${tpl.id}&pass={TXN_ID}`;
                   return (
                     <div key={tpl.id} style={{background:"white",padding:"12px 14px",borderRadius:8,border:"1px solid #CBD5E1",display:"flex",flexDirection:"column",gap:8,boxShadow:"0 1px 4px rgba(0,0,0,0.04)"}}>
                       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
@@ -59447,7 +59449,7 @@ const getChatbotPortalUrl = () => {
       if (parsed.seoCanonical) return parsed.seoCanonical.replace(/\/?$/, '');
     }
   } catch(e) {}
-  return "https://www.mmp-cwc.com";
+  return (typeof window !== "undefined" ? window.location.origin : "https://www.mmp-cwc.com");
 };
 
 const generateVibhagSummaryWhatsAppText = (summaryData, C) => {
@@ -59460,23 +59462,20 @@ const generateVibhagSummaryWhatsAppText = (summaryData, C) => {
   const customTpls = C?.whatsappBroadcastTemplates || [];
   const foundTpl = summaryData?.tplId ? customTpls.find(t => t.id === summaryData.tplId || t.name === summaryData.tplId) : null;
 
-  const defaultHeader = ".  🌷 || મુંબઈ મેઘવાળ પંચાયત || 🌷\n         [NGO]\n   •••• સેન્ટ્રલ વર્કિંગ કમિટી ••••\n☸~~~~~~~~~~~~~~~~~☸";
+  const defaultHeader = C?.trust?.name ? `🏛️ *${C.trust.name.toUpperCase()}*` : ".  🌷 || મુંબઈ મેઘવાળ પંચાયત || 🌷\n         [NGO]\n   •••• સેન્ટ્રલ વર્કિંગ કમિટી ••••\n☸~~~~~~~~~~~~~~~~~☸";
   const header = (foundTpl?.header !== undefined ? foundTpl.header : defaultHeader).trim();
   const appeal = (foundTpl?.appeal !== undefined ? foundTpl.appeal : "").trim();
   const signatory = (foundTpl?.signatory !== undefined ? foundTpl.signatory : "").trim();
-  const upiId = foundTpl?.upiId || C?.whatsappTemplates?.upiId || "mumba98697331@barodampay";
-  const donateUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/donate/"
-    : "https://mmp-cwc.com/donate/";
+  const upiId = foundTpl?.upiId || C?.whatsappTemplates?.upiId || C?.donate?.upiId || "";
+  const liveOrigin = (C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  const donateUrl = `${liveOrigin}/donate/`;
   const resolvedVibhagQr = resolveMediaUrl(summaryData?.customWaQrUrl || foundTpl?.gpayScannerUrl, C);
   const hasCustomVibhagQr = resolvedVibhagQr && (resolvedVibhagQr.startsWith("http://") || resolvedVibhagQr.startsWith("https://"));
   const targetDonateUrl = hasCustomVibhagQr
     ? `${donateUrl}?qr=${encodeURIComponent(resolvedVibhagQr)}&vpa=${encodeURIComponent(upiId)}`
     : (foundTpl?.donateLink || C?.whatsappTemplates?.donateLink || donateUrl);
   const qrHeader = foundTpl?.qrHeader || "💳 *GPay / BHIM QR સ્કેનર & Direct Pay:*";
-  const portalUrl = (typeof window !== "undefined" && window.location.hostname.includes("github.io"))
-    ? "https://pradeepparmar902.github.io/MY_Community_Website/"
-    : "https://mmp-cwc.com";
+  const portalUrl = liveOrigin;
 
   let parts = [];
 
@@ -59579,7 +59578,7 @@ const generateApplicationWhatsAppText = (app) => {
 
   const remarks = app.Remarks || (status === "Approved" ? "Application verified & approved." : status === "Needs Info" ? "Additional marksheets or correction required." : "Application is under committee review.");
 
-  let text = "🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n";
+  let text = `🏛️ *${(C?.trust?.name || (typeof window !== "undefined" && window.__TRUST_NAME__) || "COMMUNITY PORTAL").toUpperCase()}*\n`;
   text += "🎓 *Education Felicitation 2026 — Application Status*\n";
   text += "━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
   text += `🆔 *Txn ID  :* ${txnId}\n`;
@@ -60411,7 +60410,7 @@ export const generateMergedDonorPosterCanvas = (certificateDataUrl, photoDataUrl
         ctx.fillStyle = "#FDE047";
         ctx.font = "bold 26px 'Playfair Display', Georgia, serif";
         ctx.textAlign = "center";
-        const headerTitle = "MUMBAI MEGHWAL PANCHAYAT  •  DONOR FELICITATION CEREMONY";
+        const headerTitle = `${(C?.trust?.name || (typeof window !== "undefined" && window.__TRUST_NAME__) || "COMMUNITY PORTAL").toUpperCase()}  •  DONOR FELICITATION CEREMONY`;
         ctx.fillText(headerTitle, canvas.width / 2, 48);
 
         if (!isStacked) {
