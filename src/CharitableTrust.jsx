@@ -488,7 +488,15 @@ const getFB = () => {
     bucket: effectiveBucket?.trim() || "mmp-cwc-new.firebasestorage.app"
   };
 };
-const isMatrimonyEnabled = () => {
+const isMatrimonyEnabled = (siteCfg = null) => {
+  if (siteCfg && siteCfg.features && typeof siteCfg.features.matrimony === "boolean") {
+    return siteCfg.features.matrimony;
+  }
+  if (typeof window !== "undefined") {
+    const stored = window.localStorage?.getItem("trust_matrimony_enabled");
+    if (stored === "false") return false;
+    if (stored === "true") return true;
+  }
   if (import.meta.env.VITE_DISABLE_MATRIMONY === "true") return false;
   if (typeof window !== "undefined") {
     const host = (window.location.hostname || "").toLowerCase();
@@ -1520,6 +1528,11 @@ const fbSave = async (content, idToken) => {
     }
   );
   if (!res.ok) { const e = await res.json(); throw new Error(e?.error?.message || "Save failed"); }
+  try {
+    if (typeof window !== "undefined") {
+      fetch("/index.php?refresh_seo=1", { cache: "no-store" }).catch(() => {});
+    }
+  } catch (e) {}
   return true;
 };
 
@@ -2798,7 +2811,7 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                 {lang==="en" ? item.label : item.labelGu}
               </button>
             ))}
-            {isMatrimonyEnabled() && (
+            {isMatrimonyEnabled(C) && (
               <button onClick={()=>{window.location.hash="#/matrimony"}}
                 style={{background:"#FFF4EC",border:"1px solid #FDBA74",cursor:"pointer",padding:"6px 11px",fontSize:".82rem",fontWeight:700,color:"#C2410C",borderRadius:6,transition:"all .2s",whiteSpace:"nowrap",marginLeft:4}}>
                 💍 {lang==="en" ? "Matrimony" : "લગ્ન પરિચય"}
@@ -2860,7 +2873,7 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                   {lang==="en" ? item.label : item.labelGu}
                 </button>
               ))}
-              {isMatrimonyEnabled() && (
+              {isMatrimonyEnabled(C) && (
                 <button onClick={()=>{setDrawer(false);window.location.hash="#/matrimony"}}
                   style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"12px 14px",background:"#FFF4EC",border:"1px solid #FDBA74",borderRadius:10,cursor:"pointer",fontSize:".92rem",fontWeight:700,color:"#C2410C",marginTop:6,textAlign:"left"}}>
                   <span>💍</span>
@@ -8035,7 +8048,7 @@ export const generateCertificatePDF = async (certConfig, fieldsData, fallbackNam
                   } else if (cleanKey === 'TREASURER_NAME') {
                       val = 'Treasurer';
                   } else if (cleanKey === 'TRUST_NAME') {
-                      val = 'Mumbai Meghwal Panchayat & Vidya Gohil Charitable Trust';
+                      val = (typeof window !== 'undefined' && window.__TRUST_NAME__) || 'Community Organization';
                   } else if (cleanKey === 'EVENT_NAME') {
                       val = certConfig?.title || certConfig?.name || '';
                   } else if (cleanKey === 'EVENT_DATE') {
@@ -8110,7 +8123,7 @@ export const generateCertificatePDF = async (certConfig, fieldsData, fallbackNam
                   finalVal = finalVal.replace(/\{(EVENT_NAME|EVENT NAME|EVENT)\}/gi, () => (certConfig?.title || certConfig?.name || ''));
                   finalVal = finalVal.replace(/\{(EVENT_DATE|EVENT DATE|DATE)\}/gi, () => (certConfig?.date || fieldsData?.['Date'] || fieldsData?.['Submission Date'] || ''));
                   finalVal = finalVal.replace(/\{(EVENT_VENUE|EVENT VENUE|VENUE)\}/gi, () => (certConfig?.venue || ''));
-                  finalVal = finalVal.replace(/\{(TRUST_NAME|TRUST NAME)\}/gi, () => 'Mumbai Meghwal Panchayat & Vidya Gohil Charitable Trust');
+                  finalVal = finalVal.replace(/\{(TRUST_NAME|TRUST NAME)\}/gi, () => (typeof window !== 'undefined' && window.__TRUST_NAME__) || 'Community Organization');
 
                   if (finalVal.includes('{Total Count}') || finalVal.includes('{TOTAL_COUNT}')) {
                     const totalCountVal = evaluateUniversalPivotTag('{Total Count}', { allRegs: (typeof window !== 'undefined' && window.__MMP_INVITE_REGS__) || [], format: 'text' });
@@ -10761,7 +10774,7 @@ function AdminManualSidePanel({ activeTab, isOpen, onClose, master, C, setC, aut
       
       {/* Footer */}
       <div style={{padding:"12px 20px",background:"#FAFAFA",borderTop:"1px solid var(--bd)",fontSize:".75rem",color:"var(--mu)",textAlign:"center"}}>
-        Vidya Gohil Charitable Trust • Admin Field Guide v2.0
+        {C?.trust?.name || "Community Portal"} • Admin Field Guide v2.0
       </div>
 
     </div>
@@ -13358,8 +13371,9 @@ function Overview({ mob, C, setC, auth }) {
   const [reportMode, setReportMode] = useState("detailed");
 
   // PDF Header Customization States
+  const defaultPdfTitle = (C?.trust?.name || "Community Portal").toUpperCase();
   const [pdfHeaderTitle, setPdfHeaderTitle] = useState(() => {
-    return C.pdfHeaderTitle || localStorage.getItem("pdfHeaderTitle") || "MUMBAI MEGHWAL PANCHAYAT & VIDYA GOHIL CHARITABLE TRUST";
+    return C.pdfHeaderTitle || localStorage.getItem("pdfHeaderTitle") || defaultPdfTitle;
   });
   const [pdfHeaderSubtitle, setPdfHeaderSubtitle] = useState(() => {
     return C.pdfHeaderSubtitle || localStorage.getItem("pdfHeaderSubtitle") || "";
@@ -13661,7 +13675,7 @@ function Overview({ mob, C, setC, auth }) {
       doc.setFillColor(30, 41, 59);
       doc.rect(0, 0, pageWidth, 22, 'F');
 
-      const titleText = pdfHeaderTitle.trim() || "MUMBAI MEGHWAL PANCHAYAT & VIDYA GOHIL CHARITABLE TRUST";
+      const titleText = pdfHeaderTitle.trim() || defaultPdfTitle;
       const subtitleText = pdfHeaderSubtitle.trim() || `REGISTRATION OVERVIEW REPORT - ${overviewFormFilter.toUpperCase()}`;
 
       doc.setFont("helvetica", "bold");
@@ -13769,7 +13783,7 @@ function Overview({ mob, C, setC, auth }) {
         doc.setPage(i);
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`Page ${i} of ${totalPages}  |  Mumbai Meghwal Panchayat & Vidya Gohil Trust Portal`, pageWidth / 2, pageHeight - 5, { align: "center" });
+        doc.text(`Page ${i} of ${totalPages}  |  ${C?.trust?.name || "Community Portal"}`, pageWidth / 2, pageHeight - 5, { align: "center" });
       }
 
       const cleanFormTitle = overviewFormFilter.replace(/[^a-zA-Z0-9]/g, '_');
@@ -13799,7 +13813,7 @@ function Overview({ mob, C, setC, auth }) {
       doc.setFillColor(30, 41, 59);
       doc.rect(0, 0, pageWidth, 22, 'F');
 
-      const titleText = pdfHeaderTitle.trim() || "MUMBAI MEGHWAL PANCHAYAT & VIDYA GOHIL CHARITABLE TRUST";
+      const titleText = pdfHeaderTitle.trim() || defaultPdfTitle;
       const subtitleText = pdfHeaderSubtitle.trim() || `SUMMARY COUNT REPORT - ${overviewFormFilter.toUpperCase()}`;
 
       doc.setFont("helvetica", "bold");
@@ -13921,7 +13935,7 @@ function Overview({ mob, C, setC, auth }) {
         doc.setPage(i);
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`Page ${i} of ${totalPages}  |  Mumbai Meghwal Panchayat & Vidya Gohil Trust Portal`, pageWidth / 2, pageHeight - 5, { align: "center" });
+        doc.text(`Page ${i} of ${totalPages}  |  ${C?.trust?.name || "Community Portal"}`, pageWidth / 2, pageHeight - 5, { align: "center" });
       }
 
       const cleanFormTitle = overviewFormFilter.replace(/[^a-zA-Z0-9]/g, '_');
@@ -14250,7 +14264,7 @@ function Overview({ mob, C, setC, auth }) {
                 <div style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:12,flexWrap:"wrap"}}>
                   <button 
                     onClick={() => {
-                      const defTitle = "MUMBAI MEGHWAL PANCHAYAT & VIDYA GOHIL CHARITABLE TRUST";
+                      const defTitle = defaultPdfTitle;
                       const defSub = `REGISTRATION OVERVIEW REPORT - ${overviewFormFilter.toUpperCase()}`;
                       setPdfHeaderTitle(defTitle);
                       setPdfHeaderSubtitle(defSub);
@@ -20043,7 +20057,8 @@ function AdminEvents({ mob, C, setC, auth }) {
                   {/* List of Custom Templates */}
                   <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:10}}>
                     {(ev.pdfTemplates || []).map((tpl, tplIdx) => {
-                      const directUrl = `https://www.mmp-cwc.com/?doc=${tpl.id}&pass={TXN_ID}`;
+                      const baseOrigin = (C?.seoCanonical || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+                      const directUrl = `${baseOrigin}/?doc=${tpl.id}&pass={TXN_ID}`;
                       return (
                         <div key={tpl.id} style={{background:"white",padding:"10px 12px",borderRadius:8,border:"1px solid #CBD5E1",display:"flex",flexDirection:"column",gap:6}}>
                           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:6}}>
@@ -24517,23 +24532,52 @@ function PaymentSettings({ mob, C, setC, auth }) {
 
 function Settings({ mob, C, setC, auth, setPage, hasAccess, master }) {
   const [theme, setTheme] = useState(C.theme || "classic");
+  const [matrimonyOn, setMatrimonyOn] = useState(() => isMatrimonyEnabled(C));
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setMatrimonyOn(isMatrimonyEnabled(C));
+  }, [C]);
 
   const handleSaveTheme = async () => {
     setSaving(true);
     const newC = { ...C, theme };
     setC(newC);
-    if (window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey && window.FIREBASE_CONFIG.apiKey.trim().length > 0 && window.FIREBASE_CONFIG.apiKey.trim() !== "1") {
-      await fbSave(newC, auth?.idToken).catch(e => alert(e.message));
-    }
+    await fbSave(newC, auth?.idToken).catch(e => alert(e.message));
     setSaving(false);
     alert("Theme updated successfully!");
+  };
+
+  const handleToggleMatrimony = async (enabled) => {
+    setMatrimonyOn(enabled);
+    setSaving(true);
+    const newC = { ...C, features: { ...(C.features || {}), matrimony: enabled } };
+    setC(newC);
+    try {
+      window.localStorage?.setItem("trust_matrimony_enabled", String(enabled));
+    } catch (e) {}
+    await fbSave(newC, auth?.idToken).catch(e => alert(e.message));
+    setSaving(false);
   };
 
   return (
     <>
       <PaymentSettings mob={mob} C={C} setC={setC} auth={auth} />
       <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:16}}>
+      <div className="ac" style={{padding:mob?"16px":"22px",gridColumn:mob?"1":"1 / -1"}}>
+        <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:".95rem",color:"var(--dt)",marginBottom:10,fontWeight:700}}>🌐 Site Modules &amp; Features</h3>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",background:"#F8FAFC",padding:"12px 14px",borderRadius:10,border:"1px solid #E2E8F0"}}>
+          <div>
+            <div style={{fontSize:".86rem",fontWeight:700,color:"var(--dt)"}}>💍 Community Matrimony Portal</div>
+            <div style={{fontSize:".74rem",color:"var(--mu)",marginTop:2}}>Show or hide the Matrimony page, navbar link, and Matrimony Admin tab for this site.</div>
+          </div>
+          <label style={{display:"inline-flex",alignItems:"center",gap:8,cursor:"pointer",fontSize:".82rem",fontWeight:700,color:matrimonyOn?"#15803D":"#64748B"}}>
+            <input type="checkbox" disabled={saving} checked={matrimonyOn} onChange={e => handleToggleMatrimony(e.target.checked)} />
+            {matrimonyOn ? "Enabled" : "Disabled"}
+          </label>
+        </div>
+      </div>
+
       <div className="ac" style={{padding:mob?"16px":"22px",gridColumn:mob?"1":"1 / -1"}}>
         <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:".95rem",color:"var(--dt)",marginBottom:14,fontWeight:700}}>🎨 Theme Selection</h3>
         <div style={{marginBottom:10}}>
@@ -26947,15 +26991,18 @@ function WhatsAppAdminManager({ C, setC, auth }) {
   const [activeTab, setActiveTab] = useState("templates"); // "templates" | "gateway"
   const [showWaMediaModal, setShowWaMediaModal] = useState(false);
 
-  const DEFAULT_PENDING_TPL = `🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n🏆 *Education Felicitation 2026*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nThank you for submitting your registration for *Education Felicitation 2026*.\n\n📋 *Application Summary:*\n• *Transaction ID:* {TXN_ID}\n• *Student Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Current Status:* ⏳ *Under Verification / Review*\n\nOur Verification Committee is currently reviewing your submitted details and documents. You will receive an update once the verification is completed.\n\n👉 Track your live application status on your student dashboard:\n{PORTAL_URL}\n\nWarm regards,\n*Mumbai Meghwal Panchayat & Vidya Gohil Trust*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
+  const orgName = (C?.trust?.name || "Community Organization").trim();
+  const orgUpper = orgName.toUpperCase();
 
-  const DEFAULT_APPROVED_TPL = `🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n🏆 *Education Felicitation 2026*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\n🎉 Hearty Congratulations! Your application for *Education Felicitation 2026* has been *APPROVED* by the Verification Committee.\n\n📋 *Application Details:*\n• *Transaction ID:* {TXN_ID}\n• *Student Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Percentage:* {PERCENTAGE}%\n• *Status:* 🟢 *Approved & Verified*\n\n📅 *Event Date:* 02-10-2026\n📍 *Venue:* Mumbai (Official venue, schedule & invitation letter will be shared soon)\n\n👉 View your application & student certificate on your dashboard:\n{PORTAL_URL}\n\nWarm regards,\n*Mumbai Meghwal Panchayat & Vidya Gohil Trust*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
+  const DEFAULT_PENDING_TPL = `🏛️ *${orgUpper}*\n🏆 *Event Registration*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nThank you for submitting your registration.\n\n📋 *Application Summary:*\n• *Transaction ID:* {TXN_ID}\n• *Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Current Status:* ⏳ *Under Verification / Review*\n\nOur Verification Committee is currently reviewing your submitted details and documents. You will receive an update once the verification is completed.\n\n👉 Track your live application status on your dashboard:\n{PORTAL_URL}\n\nWarm regards,\n*${orgName}*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
 
-  const DEFAULT_NEEDS_INFO_TPL = `🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n🏆 *Education Felicitation 2026*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nYour application (*{TXN_ID}*) for *Education Felicitation 2026* requires additional information or document correction for verification.\n\n⚠️ *Committee Remarks / Action Required:*\n👉 *{REMARKS}*\n\n📝 *How to Update Your Application:*\n1. Open portal: {PORTAL_URL}\n2. Log in with registered mobile: *+91 {MOBILE}*\n3. Go to *My Dashboard* > *Registrations*\n4. Click *Edit & Resubmit* and update the requested document/details.\n\nPlease complete this at the earliest to confirm your felicitation eligibility.\n\nWarm regards,\n*Education Verification Committee*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
+  const DEFAULT_APPROVED_TPL = `🏛️ *${orgUpper}*\n🏆 *Event Registration*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\n🎉 Hearty Congratulations! Your application has been *APPROVED* by the Verification Committee.\n\n📋 *Application Details:*\n• *Transaction ID:* {TXN_ID}\n• *Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Percentage:* {PERCENTAGE}%\n• *Status:* 🟢 *Approved & Verified*\n\n👉 View your application & certificate on your dashboard:\n{PORTAL_URL}\n\nWarm regards,\n*${orgName}*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
 
-  const DEFAULT_DISAPPROVED_TPL = `🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n🏆 *Education Felicitation 2026*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nRegarding your application (*{TXN_ID}*) for *Education Felicitation 2026*.\n\n• *Status:* 🔴 *Not Approved*\n• *Reason / Remarks:* {REMARKS}\n\nIf you believe this is an error or need clarification, please contact your Vibhag Committee Member or our helpline.\n\nWarm regards,\n*Education Committee*\n📞 Helpline: +91 9820785209`;
+  const DEFAULT_NEEDS_INFO_TPL = `🏛️ *${orgUpper}*\n🏆 *Event Registration*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nYour application (*{TXN_ID}*) requires additional information or document correction for verification.\n\n⚠️ *Committee Remarks / Action Required:*\n👉 *{REMARKS}*\n\n📝 *How to Update Your Application:*\n1. Open portal: {PORTAL_URL}\n2. Log in with registered mobile: *+91 {MOBILE}*\n3. Go to *My Dashboard* > *Registrations*\n4. Click *Edit & Resubmit* and update the requested document/details.\n\nWarm regards,\n*${orgName}*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
 
-  const DEFAULT_INVITE_TPL = `🏛️ *MUMBAI MEGHWAL PANCHAYAT*\n🏆 *Education Felicitation 2026 - Official Invitation*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nWe are pleased to invite you and your family as our esteemed guests of honor to the *Annual Student Education Felicitation 2026*.\n\n📋 *Invitation Pass Details:*\n• *Transaction / Pass ID:* {TXN_ID}\n• *Invitee Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n\n📅 *Event Date:* 02-10-2026 (Friday)\n⏰ *Reporting Time:* 09:30 AM\n📍 *Venue:* Mumbai, Maharashtra\n\n👉 *Download Official PDF Invitation Letter & Entry Pass:*\n{PORTAL_URL}\n\nPlease show this digital pass or downloaded invitation letter at the registration desk upon arrival.\n\nWarm regards,\n*Central Working Committee (CWC) & Education Board*\n*Mumbai Meghwal Panchayat & Vidya Gohil Trust*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
+  const DEFAULT_DISAPPROVED_TPL = `🏛️ *${orgUpper}*\n🏆 *Event Registration*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nRegarding your application (*{TXN_ID}*).\n\n• *Status:* 🔴 *Not Approved*\n• *Reason / Remarks:* {REMARKS}\n\nIf you believe this is an error or need clarification, please contact our committee helpline.\n\nWarm regards,\n*${orgName}*\n📞 Helpline: {HELPLINE_PHONES}`;
+
+  const DEFAULT_INVITE_TPL = `🏛️ *${orgUpper}*\n🏆 *Official Invitation*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nWe are pleased to invite you and your family as our esteemed guests.\n\n📋 *Invitation Pass Details:*\n• *Transaction / Pass ID:* {TXN_ID}\n• *Invitee Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n\n👉 *Download Official PDF Invitation Letter & Entry Pass:*\n{PORTAL_URL}\n\nPlease show this digital pass or downloaded invitation letter at the registration desk upon arrival.\n\nWarm regards,\n*${orgName}*\n📞 Committee Helpline: {HELPLINE_PHONES}`;
 
   const handleSaveAll = async () => {
     try {
@@ -68064,6 +68111,12 @@ export default function App() {
   // ── Dynamically update document title, favicon, and SEO meta tags ──────────────
   useEffect(() => {
     if (C) {
+      if (typeof window !== "undefined") {
+        window.__TRUST_NAME__ = C.trust?.name || "Community Portal";
+        try {
+          window.localStorage?.setItem("trust_matrimony_enabled", String(isMatrimonyEnabled(C)));
+        } catch (e) {}
+      }
       const pageTitle = C.seoTitle || (C.trust?.name ? `${C.trust.name} | Community Portal` : "Community Portal");
       document.title = pageTitle;
 

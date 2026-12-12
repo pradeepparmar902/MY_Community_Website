@@ -3,6 +3,11 @@ import CharitableTrust from './CharitableTrust'
 import MatrimonyPage from './matrimony/MatrimonyPage'
 
 const isMatrimonyEnabled = () => {
+  if (typeof window !== 'undefined') {
+    const stored = window.localStorage?.getItem('trust_matrimony_enabled')
+    if (stored === 'false') return false
+    if (stored === 'true') return true
+  }
   if (import.meta.env.VITE_DISABLE_MATRIMONY === 'true') return false
   if (typeof window !== 'undefined') {
     const host = (window.location.hostname || '').toLowerCase()
