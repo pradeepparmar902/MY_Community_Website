@@ -15012,62 +15012,30 @@ function Donations({ mob, auth, C }) {
     return lines.join("\n");
   };
 
+  const triggerBlobDownload = (blob, filename) => {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+  };
+
   const handleShareReceipt = async (r, channel) => {
     if (!r) return;
     const trustName = C?.trust?.name || "Charitable Trust";
     const safeId = (r.receiptNo || r.id).replace(/\//g, "-");
+    const fileName = `Receipt_${safeId}.pdf`;
     const subject = `Donation Receipt ${r.receiptNo || r.id} - ${trustName}`;
 
     try {
       setSharingState(channel);
 
-      if (channel === "native") {
-        const blob = await generateReceiptPDF(r, C, "blob");
-        const pdfFile = blob ? new File([blob], `Receipt_${safeId}.pdf`, { type: "application/pdf" }) : null;
-        if (pdfFile && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-          await navigator.share({
-            title: subject,
-            text: buildShareText(r, ""),
-            files: [pdfFile]
-          });
-          setSharingState("");
-          return;
-        }
+      if (channel === "copy") {
         const linkUrl = await ensureReceiptPublicUrl(r);
-        if (navigator.share) {
-          await navigator.share({
-            title: subject,
-            text: buildShareText(r, linkUrl),
-            url: linkUrl || undefined
-          });
-          setSharingState("");
-          return;
-        }
-        // Fallback on desktop browsers without Web Share API: download PDF + copy text
-        await generateReceipt(r, "download");
-        const fallbackText = buildShareText(r, linkUrl);
-        try { await navigator.clipboard.writeText(fallbackText); } catch (e) {}
-        alert("PDF downloaded and receipt message copied to clipboard — you can now paste/attach it in WhatsApp, Email, or any app.");
-        setSharingState("");
-        return;
-      }
-
-      const linkUrl = await ensureReceiptPublicUrl(r);
-      const messageText = buildShareText(r, linkUrl);
-
-      if (channel === "whatsapp") {
-        let digits = String(r.phone || r.mobile || "").replace(/\D/g, "");
-        if (digits.length === 10) digits = `91${digits}`;
-        const waUrl = digits
-          ? `https://wa.me/${digits}?text=${encodeURIComponent(messageText)}`
-          : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
-        window.open(waUrl, "_blank", "noopener,noreferrer");
-      } else if (channel === "email") {
-        const to = encodeURIComponent((r.email || "").trim());
-        const mailUrl = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
-        window.location.href = mailUrl;
-      } else if (channel === "copy") {
-        const toCopy = linkUrl || messageText;
+        const toCopy = linkUrl || buildShareText(r, "");
         try {
           await navigator.clipboard.writeText(toCopy);
           setSharingState("copied");
@@ -15075,7 +15043,49 @@ function Donations({ mob, auth, C }) {
           return;
         } catch (e) {
           window.prompt("Copy receipt link:", toCopy);
+          setSharingState("");
+          return;
         }
+      }
+
+      // Always build the actual PDF File so we can attach it directly
+      const blob = await generateReceiptPDF(r, C, "blob");
+      const pdfFile = blob ? new File([blob], fileName, { type: "application/pdf" }) : null;
+      const cleanMessage = buildShareText(r, "");
+
+      // Prefer native OS Share Sheet with the actual PDF file attached (works on mobile & supported desktop browsers)
+      if (pdfFile && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        await navigator.share({
+          title: subject,
+          text: cleanMessage,
+          files: [pdfFile]
+        });
+        setSharingState("");
+        return;
+      }
+
+      // Desktop fallback when browser does not support Web Share with PDF files:
+      // Automatically download the PDF file, then open WhatsApp / Email with the clean message ready to attach.
+      if (blob) {
+        triggerBlobDownload(blob, fileName);
+      }
+
+      if (channel === "whatsapp") {
+        let digits = String(r.phone || r.mobile || "").replace(/\D/g, "");
+        if (digits.length === 10) digits = `91${digits}`;
+        const waUrl = digits
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(cleanMessage)}`
+          : `https://wa.me/?text=${encodeURIComponent(cleanMessage)}`;
+        window.open(waUrl, "_blank", "noopener,noreferrer");
+        alert(`${fileName} has been downloaded to your computer. Drag & drop or attach ${fileName} in the WhatsApp chat that just opened.`);
+      } else if (channel === "email") {
+        const to = encodeURIComponent((r.email || "").trim());
+        const mailUrl = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(cleanMessage)}`;
+        window.location.href = mailUrl;
+        alert(`${fileName} has been downloaded to your computer. Attach ${fileName} to the email draft that just opened.`);
+      } else {
+        try { await navigator.clipboard.writeText(cleanMessage); } catch (e) {}
+        alert(`${fileName} has been downloaded and the receipt message is copied to clipboard. Attach ${fileName} in WhatsApp, Email, or any app.`);
       }
     } catch (err) {
       if (err?.name !== "AbortError") {
@@ -15720,27 +15730,29 @@ function Donations({ mob, auth, C }) {
                     <button
                       type="button"
                       disabled={Boolean(sharingState) && sharingState !== "copied"}
+                      onClick={() => handleShareReceipt(previewRecord, "native")}
+                      style={{padding:"7px 13px", borderRadius:8, border:"none", background:"#0D4B5E", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                      title="Attach & share the PDF file directly to WhatsApp, Email, Telegram, or other apps"
+                    >
+                      {sharingState === "native" ? "Preparing PDF..." : "📤 Share PDF"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(sharingState) && sharingState !== "copied"}
                       onClick={() => handleShareReceipt(previewRecord, "whatsapp")}
                       style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#16A34A", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                      title="Share PDF via WhatsApp (attaches PDF on supported devices or downloads PDF for WhatsApp Web)"
                     >
-                      {sharingState === "whatsapp" ? "Preparing..." : "💬 WhatsApp"}
+                      {sharingState === "whatsapp" ? "Preparing PDF..." : "💬 WhatsApp PDF"}
                     </button>
                     <button
                       type="button"
                       disabled={Boolean(sharingState) && sharingState !== "copied"}
                       onClick={() => handleShareReceipt(previewRecord, "email")}
                       style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#2563EB", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
+                      title="Share PDF via Email (attaches PDF on supported devices or downloads PDF for email client)"
                     >
-                      {sharingState === "email" ? "Preparing..." : "✉️ Email"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(sharingState) && sharingState !== "copied"}
-                      onClick={() => handleShareReceipt(previewRecord, "native")}
-                      style={{padding:"7px 12px", borderRadius:8, border:"none", background:"#0D4B5E", color:"white", fontWeight:700, fontSize:".78rem", cursor:"pointer", display:"inline-flex", alignItems:"center", gap:5}}
-                      title="Share PDF directly to WhatsApp, Gmail, Telegram, or other apps"
-                    >
-                      {sharingState === "native" ? "Preparing..." : "📤 Share App"}
+                      {sharingState === "email" ? "Preparing PDF..." : "✉️ Email PDF"}
                     </button>
                     <button
                       type="button"
