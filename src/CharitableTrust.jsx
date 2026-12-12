@@ -15217,6 +15217,7 @@ function Donations({ mob, auth, C }) {
   const [previewUrl, setPreviewUrl] = useState(null);
   const [previewRecord, setPreviewRecord] = useState(null);
   const [sharingState, setSharingState] = useState("");
+  const [dynColF, setDynColF] = useState({});
   const [loading, setLoading] = useState(true);
   const [showAddOfflineModal, setShowAddOfflineModal] = useState(false);
 
@@ -15454,7 +15455,8 @@ function Donations({ mob, auth, C }) {
     if (!window.confirm("Assign the next sequential receipt number to this donation? This will increment the counter.")) return;
     try {
       const { finalId, nextNo } = nextSequentialReceiptNo();
-      let updated = { ...r, receiptNo: finalId, receiptUrl: "" };
+      const todayStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      let updated = { ...r, receiptNo: finalId, receiptDate: todayStr, receiptUrl: "" };
 
       try {
         const blob = await generateReceiptPDF(updated, C, "blob");
@@ -15487,7 +15489,10 @@ function Donations({ mob, auth, C }) {
         if (!updated.receiptNo) {
           const { finalId, nextNo } = nextSequentialReceiptNo();
           updated.receiptNo = finalId;
+          updated.receiptDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
           assignedNextNo = nextNo;
+        } else if (!updated.receiptDate) {
+          updated.receiptDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
         }
         updated.receiptUrl = "";
         try {
@@ -15581,28 +15586,99 @@ function Donations({ mob, auth, C }) {
     return r.eventCode || "GEN";
   };
 
-  const uniqueIds = [...new Set(allData.map(d => d.id).filter(Boolean))];
-  const uniqueDonors = [...new Set(allData.map(d => d.name).filter(Boolean))];
-  const uniqueVibhags = [...new Set(allData.map(d => d.vibhag).filter(Boolean))];
-  const uniquePrograms = [...new Set(allData.flatMap(d => [d.program, d.purpose, resolveRecordEventCode(d)]).filter(Boolean))];
-  const uniqueDates = [...new Set(allData.map(d => d.date).filter(Boolean))];
-  const uniquePans = [...new Set(allData.map(d => d.pan).filter(Boolean))];
-  const uniqueStatuses = ["Verified", "Pending", "Pending (Payment Link)"];
+  // ── DYNAMIC FORM COLUMNS (Synced with Active Donation Form Configuration) ──
+  const activeDonateForm = (C?.donate?.formSource === "custom" && C?.donate?.customFormId)
+    ? (C?.forms || []).find(f => f.id === C.donate.customFormId) || null
+    : null;
+
+  const dynamicFormCols = (() => {
+    if (activeDonateForm && Array.isArray(activeDonateForm.fields) && activeDonateForm.fields.length > 0) {
+      const allF = activeDonateForm.fields;
+      const cols = allF.map((f, idx) => {
+        let fKey = (f.dataKey || f.label)?.trim() || `Field_${idx + 1}`;
+        const firstIdx = allF.findIndex(ff => ((ff.dataKey || ff.label)?.trim()) === fKey);
+        if (firstIdx !== -1 && firstIdx !== idx) fKey = `${fKey}_${idx + 1}`;
+        const lk = `${fKey} ${f.label || ""}`.toLowerCase();
+        return {
+          key: fKey,
+          label: f.label || fKey,
+          isAmount: lk.includes("amount"),
+          isPan: lk === "pan" || lk.includes("pan number") || lk.includes("pan no"),
+          isFile: f.type === "file" || f.type === "image"
+        };
+      });
+      if (!cols.some(c => c.isAmount)) {
+        cols.push({ key: "amount", label: "Amount", isAmount: true, isPan: false, isFile: false });
+      }
+      return cols;
+    }
+
+    const cfg = getDonateFieldCfg(C?.donate);
+    const builtinOrder = ["name", "phone", "country", "location", "address", "email", "pan", "program"];
+    const cols = builtinOrder
+      .filter(k => cfg[k]?.visible)
+      .map(k => ({
+        key: k,
+        label: cfg[k].label,
+        isAmount: false,
+        isPan: k === "pan",
+        isFile: false
+      }));
+    cols.push({ key: "amount", label: "Amount", isAmount: true, isPan: false, isFile: false });
+    return cols;
+  })();
+
+  const getDynCellVal = (r, col) => {
+    if (!r) return "";
+    if (col.isAmount) return String(parseFloat(r.amount) || 0);
+    const cfd = r.customFormData || {};
+    if (cfd[col.key] !== undefined && cfd[col.key] !== null && String(cfd[col.key]).trim() !== "") return String(cfd[col.key]);
+    if (cfd[col.label] !== undefined && cfd[col.label] !== null && String(cfd[col.label]).trim() !== "") return String(cfd[col.label]);
+    if (r[col.key] !== undefined && r[col.key] !== null && String(r[col.key]).trim() !== "") return String(r[col.key]);
+    if (r[col.label] !== undefined && r[col.label] !== null && String(r[col.label]).trim() !== "") return String(r[col.label]);
+
+    const lk = `${col.key} ${col.label}`.toLowerCase();
+    if (lk.includes("full name") || lk === "name" || lk.includes("donor")) return r.name || "";
+    if (lk.includes("mobile") || lk.includes("phone") || lk.includes("contact")) return r.phone || r.mobile || "";
+    if (lk.includes("email")) return r.email || "";
+    if (lk.includes("country")) return r.country || "";
+    if (lk.includes("location") || lk.includes("city")) return r.location || "";
+    if (lk.includes("address")) return r.address || "";
+    if (col.isPan) return r.pan || "";
+    if (lk.includes("vibhag")) return r.vibhag || "";
+    if (lk.includes("event code") || lk.includes("event")) return r.eventCode || resolveRecordEventCode(r) || "";
+    if (lk.includes("program") || lk.includes("purpose")) return r.program || r.purpose || "";
+    if (lk.includes("date")) return r.date || "";
+    return "";
+  };
+
+  const getTxnNo = (r) => r?.utr || r?.razorpay_payment_id || r?.id || "";
+  const getTxnDate = (r) => r?.transactionDate || r?.date || "";
+  const getReceiptDate = (r) => r?.receiptDate || (r?.receiptNo ? (r?.date || "") : "");
+
+  const uniqueReceiptNos = [...new Set(allData.map(d => d.receiptNo || "Pending").filter(Boolean))];
+  const uniqueTxnNos = [...new Set(allData.map(d => getTxnNo(d)).filter(Boolean))];
+  const uniqueTxnDates = [...new Set(allData.map(d => getTxnDate(d)).filter(Boolean))];
+  const uniqueReceiptDates = [...new Set(allData.map(d => getReceiptDate(d) || "Not Issued").filter(Boolean))];
+  const uniqueStatuses = [...new Set(["Verified", "Pending Verification", "Submitted (Awaiting Verification)", "Pending", "Pending (Payment Link)", "Rejected", ...allData.map(d => d.status).filter(Boolean)])];
 
   const rows = allData.filter(d => {
-    const dEvCode = resolveRecordEventCode(d);
-    const matchQ = d.name?.toLowerCase().includes(q.toLowerCase()) || 
-                   d.id?.toLowerCase().includes(q.toLowerCase()) || 
-                   (d.vibhag && d.vibhag.toLowerCase().includes(q.toLowerCase())) || 
-                   (d.receiptNo && d.receiptNo.toLowerCase().includes(q.toLowerCase())) ||
-                   (dEvCode && dEvCode.toLowerCase().includes(q.toLowerCase())) ||
-                   (d.program && d.program.toLowerCase().includes(q.toLowerCase())) ||
-                   (d.purpose && d.purpose.toLowerCase().includes(q.toLowerCase()));
-    
-    const matchId = colF.id.length === 0 || colF.id.includes(d.id);
-    const matchDonor = colF.donor.length === 0 || colF.donor.includes(d.name);
-    const matchVibhag = !colF.vibhag || colF.vibhag.length === 0 || colF.vibhag.includes(d.vibhag);
-    
+    const qLow = q.trim().toLowerCase();
+    const matchQ = !qLow ||
+                   (d.name || "").toLowerCase().includes(qLow) ||
+                   (d.id || "").toLowerCase().includes(qLow) ||
+                   (d.receiptNo || "").toLowerCase().includes(qLow) ||
+                   getTxnNo(d).toLowerCase().includes(qLow) ||
+                   getTxnDate(d).toLowerCase().includes(qLow) ||
+                   getReceiptDate(d).toLowerCase().includes(qLow) ||
+                   (d.paymentMode || "").toLowerCase().includes(qLow) ||
+                   dynamicFormCols.some(col => getDynCellVal(d, col).toLowerCase().includes(qLow));
+
+    const matchReceiptNo = !dynColF.__receiptNo || dynColF.__receiptNo.length === 0 || dynColF.__receiptNo.includes(d.receiptNo || "Pending");
+    const matchTxnNo = !dynColF.__txnNo || dynColF.__txnNo.length === 0 || dynColF.__txnNo.includes(getTxnNo(d));
+    const matchTxnDate = !dynColF.__txnDate || dynColF.__txnDate.length === 0 || dynColF.__txnDate.includes(getTxnDate(d));
+    const matchReceiptDate = !dynColF.__receiptDate || dynColF.__receiptDate.length === 0 || dynColF.__receiptDate.includes(getReceiptDate(d) || "Not Issued");
+
     let matchAmount = true;
     if (colF.amountVal !== "") {
       const val = parseFloat(colF.amountVal);
@@ -15616,24 +15692,25 @@ function Donations({ mob, auth, C }) {
       }
     }
 
-    const matchProgram = colF.program.length === 0 || 
-                         colF.program.includes(d.program) || 
-                         colF.program.includes(d.purpose) || 
-                         colF.program.includes(dEvCode);
-    const matchDate = colF.date.length === 0 || colF.date.includes(d.date);
-    const matchPan = colF.pan.length === 0 || colF.pan.includes(d.pan);
-    
+    const matchDynCols = dynamicFormCols.every(col => {
+      if (col.isAmount) return true;
+      const sel = dynColF[col.key];
+      if (!sel || sel.length === 0) return true;
+      return sel.includes(getDynCellVal(d, col) || "-");
+    });
+
     const currentStatus = d.status || "Pending";
     const matchStatus = colF.status.length === 0 || colF.status.includes(currentStatus);
-    const matchStatusBtn = colF.statusBtns === "All" || currentStatus === colF.statusBtns;
-    
+    const matchStatusBtn = colF.statusBtns === "All"
+      || (colF.statusBtns === "Verified" ? currentStatus === "Verified" : currentStatus !== "Verified");
+
     const isOff = d.isOffline || d.paymentMode === "Offline" || String(d.paymentMethod || "").toLowerCase().includes("offline");
     const matchMode = colF.mode === "All" || (colF.mode === "Offline" && isOff) || (colF.mode === "Online" && !isOff);
 
     const isArch = isRecordArchived(d);
     const matchArchive = archiveTab === "all" || (archiveTab === "archived" ? isArch : !isArch);
 
-    return matchQ && matchId && matchDonor && matchVibhag && matchAmount && matchProgram && matchDate && matchPan && matchStatus && matchStatusBtn && matchMode && matchArchive;
+    return matchQ && matchReceiptNo && matchTxnNo && matchTxnDate && matchReceiptDate && matchAmount && matchDynCols && matchStatus && matchStatusBtn && matchMode && matchArchive;
   });
 
   // Calculate day-to-day collection metrics based on displayed rows
@@ -15646,21 +15723,30 @@ function Donations({ mob, auth, C }) {
   const totalActiveCount = allData.filter(d => !isRecordArchived(d)).length;
 
   const downloadCSV = () => {
-    const headers = ["ID", "Donor", "Vibhag", "Amount", "Program", "Event_Code", "Date", "PAN", "Status", "Archived", "Receipt_URL"];
-    const csvRows = [headers.join(",")];
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "Receipt No",
+      "Transaction No",
+      "Payment Mode",
+      "Transaction Date",
+      "Receipt Date",
+      ...dynamicFormCols.map(c => c.label),
+      "Status",
+      "Archived",
+      "Receipt URL"
+    ];
+    const csvRows = [headers.map(esc).join(",")];
     rows.forEach(r => {
       const csvRow = [
-        r.id || "",
-        `"${(r.name || "").replace(/"/g, '""')}"`,
-        `"${(r.vibhag || "General").replace(/"/g, '""')}"`,
-        r.amount || 0,
-        `"${(r.program || r.purpose || "").replace(/"/g, '""')}"`,
-        `"${resolveRecordEventCode(r)}"`,
-        r.date || "",
-        r.pan || "",
-        r.status || "Pending",
-        isRecordArchived(r) ? "Yes" : "No",
-        r.receiptUrl || ""
+        esc(r.receiptNo || ""),
+        esc(getTxnNo(r)),
+        esc(r.paymentMode || (r.isOffline ? "Offline" : "Online")),
+        esc(getTxnDate(r)),
+        esc(getReceiptDate(r)),
+        ...dynamicFormCols.map(c => esc(getDynCellVal(r, c))),
+        esc(r.status || "Pending"),
+        esc(isRecordArchived(r) ? "Yes" : "No"),
+        esc(r.receiptUrl || "")
       ];
       csvRows.push(csvRow.join(","));
     });
@@ -15778,155 +15864,115 @@ function Donations({ mob, auth, C }) {
       </div>
 
       <div className="ac" style={{padding:16,overflowX:"auto"}}>
-        <table className="tt" style={{width:"100%",borderCollapse:"collapse",fontSize:".8rem",minWidth:650}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,flexWrap:"wrap",gap:8}}>
+          <div style={{fontSize:".74rem",color:"var(--mu)",fontWeight:600}}>
+            📋 Synced Columns: <strong style={{color:"var(--dt)"}}>{activeDonateForm ? `Custom Form (${activeDonateForm.name})` : "Built-in Donor Form"}</strong> ({dynamicFormCols.length} form fields + Receipt &amp; Transaction columns)
+          </div>
+          {Object.values(dynColF).some(v => Array.isArray(v) && v.length > 0) && (
+            <button type="button" onClick={() => setDynColF({})} style={{padding:"4px 10px",borderRadius:6,border:"1px solid var(--bd)",background:"white",color:"var(--sf)",fontSize:".72rem",fontWeight:700,cursor:"pointer"}}>
+              ✕ Clear Column Filters
+            </button>
+          )}
+        </div>
+        <table className="tt" style={{width:"100%",borderCollapse:"collapse",fontSize:".8rem",minWidth:880}}>
           <thead>
             <tr>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>ID</div>
-                <MultiSelect options={uniqueIds} value={colF.id} onChange={v=>setColF({...colF, id: v})} width={90} />
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                <div style={{marginBottom:4}}>RECEIPT NO.</div>
+                <MultiSelect options={uniqueReceiptNos} value={dynColF.__receiptNo || []} onChange={v=>setDynColF(p=>({...p, __receiptNo: v}))} width={95} />
               </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>DONOR</div>
-                <MultiSelect options={uniqueDonors} value={colF.donor} onChange={v=>setColF({...colF, donor: v})} width={110} />
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                <div style={{marginBottom:4}}>TRANSACTION NO.</div>
+                <MultiSelect options={uniqueTxnNos} value={dynColF.__txnNo || []} onChange={v=>setDynColF(p=>({...p, __txnNo: v}))} width={105} />
               </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>VIBHAG</div>
-                <MultiSelect options={uniqueVibhags} value={colF.vibhag} onChange={v=>setColF({...colF, vibhag: v})} width={90} />
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                <div style={{marginBottom:4}}>TRANSACTION DATE</div>
+                <MultiSelect options={uniqueTxnDates} value={dynColF.__txnDate || []} onChange={v=>setDynColF(p=>({...p, __txnDate: v}))} width={95} />
               </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>AMOUNT</div>
-                <div style={{display:"flex", gap:2}}>
-                  <select value={colF.amountOp} onChange={e=>setColF({...colF, amountOp: e.target.value})} style={{fontSize:".7rem",padding:"2px",borderRadius:4,border:"1px solid var(--bd)",outline:"none",cursor:"pointer"}}>
-                    <option value=">">&gt;</option>
-                    <option value=">=">&ge;</option>
-                    <option value="<">&lt;</option>
-                    <option value="<=">&le;</option>
-                    <option value="=">=</option>
-                  </select>
-                  <input type="number" value={colF.amountVal} onChange={e=>setColF({...colF, amountVal: e.target.value})} placeholder="Amt" style={{fontSize:".7rem",padding:"2px 4px",maxWidth:50,borderRadius:4,border:"1px solid var(--bd)",outline:"none"}}/>
-                </div>
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                <div style={{marginBottom:4}}>RECEIPT DATE</div>
+                <MultiSelect options={uniqueReceiptDates} value={dynColF.__receiptDate || []} onChange={v=>setDynColF(p=>({...p, __receiptDate: v}))} width={95} />
               </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>PROGRAM / EVENT</div>
-                <MultiSelect options={uniquePrograms} value={colF.program} onChange={v=>setColF({...colF, program: v})} width={110} />
-              </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>DATE</div>
-                <MultiSelect options={uniqueDates} value={colF.date} onChange={v=>setColF({...colF, date: v})} width={90} />
-              </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
-                <div style={{marginBottom:4}}>PAN</div>
-                <MultiSelect options={uniquePans} value={colF.pan} onChange={v=>setColF({...colF, pan: v})} width={90} />
-              </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>
+              {dynamicFormCols.map(col => {
+                const colOpts = col.isAmount ? [] : [...new Set(allData.map(d => getDynCellVal(d, col) || "-"))];
+                return (
+                  <th key={col.key} style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                    <div style={{marginBottom:4}}>{col.label}</div>
+                    {col.isAmount ? (
+                      <div style={{display:"flex", gap:2}}>
+                        <select value={colF.amountOp} onChange={e=>setColF({...colF, amountOp: e.target.value})} style={{fontSize:".7rem",padding:"2px",borderRadius:4,border:"1px solid var(--bd)",outline:"none",cursor:"pointer"}}>
+                          <option value=">">&gt;</option>
+                          <option value=">=">&ge;</option>
+                          <option value="<">&lt;</option>
+                          <option value="<=">&le;</option>
+                          <option value="=">=</option>
+                        </select>
+                        <input type="number" value={colF.amountVal} onChange={e=>setColF({...colF, amountVal: e.target.value})} placeholder="Amt" style={{fontSize:".7rem",padding:"2px 4px",maxWidth:54,borderRadius:4,border:"1px solid var(--bd)",outline:"none"}}/>
+                      </div>
+                    ) : (
+                      <MultiSelect options={colOpts} value={dynColF[col.key] || []} onChange={v=>setDynColF(p=>({...p, [col.key]: v}))} width={100} />
+                    )}
+                  </th>
+                );
+              })}
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>
                 <div style={{marginBottom:4}}>STATUS</div>
-                <MultiSelect options={uniqueStatuses} value={colF.status} onChange={v=>setColF({...colF, status: v})} width={100} />
+                <MultiSelect options={uniqueStatuses} value={colF.status} onChange={v=>setColF({...colF, status: v})} width={105} />
               </th>
-              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase"}}>RECEIPT & ACTIONS</th>
+              <th style={{padding:"9px 12px",textAlign:"left",fontSize:".72rem",letterSpacing:.5,textTransform:"uppercase",whiteSpace:"nowrap"}}>RECEIPT &amp; ACTIONS</th>
             </tr>
           </thead>
           <tbody>{rows.map((r,i)=>(
-            <tr key={i} style={{borderBottom:"1px solid var(--bd)", background: isRecordArchived(r) ? "#FAFBFD" : "white"}}>
-              <td style={{padding:"10px 12px",color:"var(--mu)",fontFamily:"monospace",fontSize:".75rem"}}>
-                <strong style={{color:"var(--dt)"}}>{r.receiptNo || r.id}</strong>
-                {r.receiptNo && <div style={{fontSize:".65rem",color:"#aaa"}}>{r.id}</div>}
-                {resolveRecordEventCode(r) && (
-                  <div style={{fontSize:".65rem",color:"#059669",fontWeight:700,marginTop:2,fontFamily:"monospace"}}>
-                    Event: {resolveRecordEventCode(r)}
-                  </div>
-                )}
-                {r.paymentMode && (
-                  <div style={{fontSize:".65rem",color:"#0D4B5E",fontWeight:700,marginTop:2}}>
-                    {r.paymentMode}
-                  </div>
-                )}
-                {(r.utr || r.razorpay_payment_id) && <div style={{fontSize:".65rem",color:"var(--sf)"}} title="Transaction / UTR ID">{r.utr ? `UTR: ${r.utr}` : r.razorpay_payment_id}</div>}
+            <tr key={r._docId || r.id || i} style={{borderBottom:"1px solid var(--bd)", background: isRecordArchived(r) ? "#FAFBFD" : "white"}}>
+              <td style={{padding:"10px 12px",fontFamily:"monospace",fontSize:".75rem",whiteSpace:"nowrap"}}>
+                {r.receiptNo
+                  ? <strong style={{color:"var(--dt)"}}>{r.receiptNo}</strong>
+                  : <span style={{color:"var(--mu)"}}>—</span>}
                 {isRecordArchived(r) && (
                   <div style={{marginTop:3}}>
                     <span style={{fontSize:".65rem",padding:"2px 6px",borderRadius:4,background:"#F1F5F9",color:"#475569",fontWeight:700}}>📦 Archived</span>
                   </div>
                 )}
               </td>
-              <td style={{padding:"10px 12px",fontWeight:600}}>
-                <div>{r.name}</div>
-                {r.phone && <div style={{fontSize:".72rem",color:"var(--mu)",fontWeight:500}}>📞 {r.phone}</div>}
-                {(r.location || r.country) && (
-                  <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:500}}>
-                    📍 {[r.location, r.country].filter(Boolean).join(", ")}
-                  </div>
-                )}
-                {r.address && (
-                  <div style={{fontSize:".68rem",color:"#64748B",fontWeight:400,maxWidth:220,whiteSpace:"normal",lineHeight:1.3}} title={r.address}>
-                    {r.address}
-                  </div>
-                )}
-                {r.customFormData && Object.keys(r.customFormData).length > 0 && (
-                  <div style={{marginTop:4,padding:"4px 7px",borderRadius:6,background:"#F8FAFC",border:"1px solid #E2E8F0",maxWidth:260,fontSize:".67rem",color:"#334155",fontWeight:500,lineHeight:1.35}}>
-                    {r.customFormName && <div style={{fontWeight:700,color:"#0D4B5E",marginBottom:2}}>🧩 {r.customFormName}</div>}
-                    {Object.entries(r.customFormData).map(([ck, cv]) => (
-                      <div key={ck} style={{wordBreak:"break-word"}}>
-                        <span style={{color:"#64748B"}}>{ck}:</span>{" "}
-                        {typeof cv === "string" && /^https?:\/\//i.test(cv)
-                          ? <a href={cv} target="_blank" rel="noreferrer" style={{color:"#2563EB",textDecoration:"underline"}}>View File</a>
-                          : <span>{String(cv)}</span>}
-                      </div>
-                    ))}
+              <td style={{padding:"10px 12px",fontFamily:"monospace",fontSize:".74rem"}}>
+                <div style={{fontWeight:700,color:"var(--dt)"}}>{getTxnNo(r) || "—"}</div>
+                {r.paymentMode && (
+                  <div style={{fontSize:".66rem",color:"#0D4B5E",fontWeight:700,marginTop:2}}>
+                    {r.paymentMode}
                   </div>
                 )}
               </td>
-              <td style={{padding:"10px 12px"}}>
-                <span style={{fontSize:".74rem",padding:"3px 8px",borderRadius:8,background:"#F1F5F9",color:"#334155",fontWeight:600,display:"inline-block"}}>
-                  {r.vibhag || "General"}
-                </span>
-              </td>
-              <td style={{padding:"10px 12px",fontWeight:700,color:"var(--sf)"}}>Rs.{(parseFloat(r.amount)||0).toLocaleString()}</td>
-              <td style={{padding:"10px 12px"}}>
-                <div style={{display:"flex",flexDirection:"column",gap:3,alignItems:"flex-start"}}>
-                  <span style={{fontSize:".72rem",padding:"3px 9px",borderRadius:12,background:"var(--tl)",color:"var(--dt)",fontWeight:600}}>
-                    {r.program || r.purpose || "General"}
-                  </span>
-                  {(() => {
-                    const evC = resolveRecordEventCode(r);
-                    return evC && evC !== "GEN" ? (
-                      <span style={{
-                        display:"inline-flex",
-                        alignItems:"center",
-                        gap:3,
-                        background:"#ECFDF5",
-                        color:"#065F46",
-                        fontSize:".68rem",
-                        padding:"1px 6px",
-                        borderRadius:4,
-                        fontWeight:800,
-                        border:"1px solid #86EFAC",
-                        fontFamily:"monospace",
-                        letterSpacing:"0.5px"
-                      }} title={`Event Code: ${evC}`}>
-                        🏷️ {evC}
-                      </span>
-                    ) : (
-                      <span style={{
-                        display:"inline-flex",
-                        alignItems:"center",
-                        gap:2,
-                        background:"#F1F5F9",
-                        color:"#64748B",
-                        fontSize:".65rem",
-                        padding:"1px 5px",
-                        borderRadius:4,
-                        fontWeight:600,
-                        fontFamily:"monospace"
-                      }}>
-                        🏷️ GEN
-                      </span>
-                    );
-                  })()}
-                </div>
-              </td>
-              <td style={{padding:"10px 12px",color:"var(--mu)",fontSize:".78rem"}}>{r.date}</td>
-              <td style={{padding:"10px 12px"}}>
-                <input type="text" defaultValue={r.pan || ""} onBlur={(e)=>handlePanChange(r, e.target.value)} placeholder="PAN No." style={{fontSize:".75rem", padding:"4px 8px", borderRadius:6, border:"1px solid var(--bd)", width: 100, outline:"none"}} />
-              </td>
+              <td style={{padding:"10px 12px",color:"var(--mu)",fontSize:".76rem",whiteSpace:"nowrap"}}>{getTxnDate(r) || "—"}</td>
+              <td style={{padding:"10px 12px",color:"var(--mu)",fontSize:".76rem",whiteSpace:"nowrap"}}>{getReceiptDate(r) || "—"}</td>
+              {dynamicFormCols.map(col => {
+                const val = getDynCellVal(r, col);
+                if (col.isAmount) {
+                  return (
+                    <td key={col.key} style={{padding:"10px 12px",fontWeight:700,color:"var(--sf)",whiteSpace:"nowrap"}}>
+                      Rs.{(parseFloat(r.amount)||0).toLocaleString()}
+                    </td>
+                  );
+                }
+                if (col.isPan) {
+                  return (
+                    <td key={col.key} style={{padding:"10px 12px"}}>
+                      <input type="text" defaultValue={r.pan || val || ""} onBlur={(e)=>handlePanChange(r, e.target.value)} placeholder="PAN No." style={{fontSize:".75rem", padding:"4px 8px", borderRadius:6, border:"1px solid var(--bd)", width: 100, outline:"none"}} />
+                    </td>
+                  );
+                }
+                if (col.isFile || (typeof val === "string" && /^https?:\/\//i.test(val))) {
+                  return (
+                    <td key={col.key} style={{padding:"10px 12px",fontSize:".76rem"}}>
+                      {val ? <a href={val} target="_blank" rel="noreferrer" style={{color:"#2563EB",fontWeight:600,textDecoration:"underline"}}>View File</a> : "—"}
+                    </td>
+                  );
+                }
+                return (
+                  <td key={col.key} style={{padding:"10px 12px",fontSize:".78rem",color:"var(--tx)",maxWidth:220,whiteSpace:"normal",wordBreak:"break-word"}}>
+                    {val || <span style={{color:"#CBD5E1"}}>—</span>}
+                  </td>
+                );
+              })}
               <td style={{padding:"10px 12px"}}>
                 <select value={r.status || "Pending"} onChange={(e) => handleStatusChange(r, e.target.value)} style={{fontSize:".72rem",padding:"3px 6px",borderRadius:6,border:"1px solid var(--bd)",fontWeight:600,background:r.status==="Verified"?"#EDFAF1":r.status==="Rejected"?"#FEF0EF":"#FEF9EC",color:r.status==="Verified"?"#1A7A3E":r.status==="Rejected"?"#C0392B":"#C8860A",cursor:"pointer",outline:"none"}}>
                   <option value="Pending Verification">Pending Verification</option>
