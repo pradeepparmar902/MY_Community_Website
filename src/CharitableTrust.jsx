@@ -3222,8 +3222,32 @@ function About({ C, lang }) {
 
 
 // ── DONATION ──────────────────────────────────────────────────────────────────
+const DEFAULT_DONATE_FORM_FIELDS = {
+  program:  { label: "Donate to Program",       visible: true, required: true },
+  name:     { label: "Full Name",               visible: true, required: true },
+  phone:    { label: "Mobile Number",           visible: true, required: true },
+  country:  { label: "Country",                 visible: true, required: true },
+  location: { label: "Location (City / State)", visible: true, required: true },
+  address:  { label: "Address",                 visible: true, required: true },
+  email:    { label: "Email Address",           visible: true, required: false },
+  pan:      { label: "PAN Number (for 80G)",    visible: true, required: false }
+};
+
+const getDonateFieldCfg = (donateCfg) => {
+  const saved = donateCfg?.formFields || {};
+  const out = {};
+  for (const [k, def] of Object.entries(DEFAULT_DONATE_FORM_FIELDS)) {
+    const s = saved[k] || {};
+    const visible = s.visible !== undefined ? Boolean(s.visible) : def.visible;
+    const required = visible ? (s.required !== undefined ? Boolean(s.required) : def.required) : false;
+    out[k] = { ...def, visible, required };
+  }
+  return out;
+};
+
 function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
   const d = C.donate || {};
+  const fc = getDonateFieldCfg(d);
   const programsList = (Array.isArray(d.programs) && d.programs.length > 0)
     ? d.programs
     : ["General","Education","Healthcare","Women","Environment","Relief"];
@@ -3298,25 +3322,27 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
 
   const validateForm = () => {
     if (!final || final <= 0) return "Please enter a valid donation amount.";
-    if (!form.name.trim()) return "Please enter your Full Name.";
-    if (!form.phone.trim() || form.phone.replace(/\D/g, "").length < 7) return "Please enter a valid Mobile Number.";
-    if (!form.country.trim()) return "Please enter your Country.";
-    if (!form.location.trim()) return "Please enter your Location (City / Area).";
-    if (!form.address.trim()) return "Please enter your Address.";
-    if (payMethod === "razorpay" && !form.email.trim()) return "Please enter your Email Address for Razorpay receipt.";
+    if (fc.program.visible && fc.program.required && !prog) return "Please select a Program.";
+    if (fc.name.visible && fc.name.required && !form.name.trim()) return "Please enter your Full Name.";
+    if (fc.phone.visible && fc.phone.required && (!form.phone.trim() || form.phone.replace(/\D/g, "").length < 7)) return "Please enter a valid Mobile Number.";
+    if (fc.country.visible && fc.country.required && !form.country.trim()) return "Please enter your Country.";
+    if (fc.location.visible && fc.location.required && !form.location.trim()) return "Please enter your Location (City / State).";
+    if (fc.address.visible && fc.address.required && !form.address.trim()) return "Please enter your Address.";
+    if (fc.email.visible && (fc.email.required || payMethod === "razorpay") && !form.email.trim()) return "Please enter your Email Address.";
+    if (fc.pan.visible && fc.pan.required && !form.pan.trim()) return "Please enter your PAN Number.";
     return "";
   };
 
   const buildDonationPayload = (overrides = {}) => ({
-    name: form.name.trim(),
-    phone: form.phone.trim(),
-    email: form.email.trim(),
-    country: form.country.trim(),
-    location: form.location.trim(),
-    address: form.address.trim(),
-    pan: form.pan.trim().toUpperCase(),
+    name: fc.name.visible ? form.name.trim() : (form.name.trim() || "Donor"),
+    phone: fc.phone.visible ? form.phone.trim() : "",
+    email: fc.email.visible ? form.email.trim() : "",
+    country: fc.country.visible ? form.country.trim() : "",
+    location: fc.location.visible ? form.location.trim() : "",
+    address: fc.address.visible ? form.address.trim() : "",
+    pan: fc.pan.visible ? form.pan.trim().toUpperCase() : "",
     amount: final,
-    program: prog || "General",
+    program: fc.program.visible ? (prog || "General") : "General",
     recurring: rec,
     date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
     id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -3560,122 +3586,153 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                   )}
 
                   {/* Program Selector */}
-                  <div style={{marginBottom:16}}>
-                    <label style={{fontSize:".8rem",fontWeight:700,color:"var(--dt)",marginBottom:7,display:"block"}}>Donate to Program</label>
-                    <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
-                      {programsList.map(p => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setProg(p)}
-                          style={{
-                            padding:"5px 13px",
-                            borderRadius:20,
-                            fontSize:".78rem",
-                            fontWeight:600,
-                            background:prog===p?"var(--dt)":"var(--tl)",
-                            color:prog===p?"white":"var(--dt)",
-                            border:`1px solid ${prog===p?"var(--dt)":"var(--bd)"}`,
-                            cursor:"pointer",
-                            transition:"all .2s"
-                          }}
-                        >
-                          {p}
-                        </button>
-                      ))}
+                  {fc.program.visible && (
+                    <div style={{marginBottom:16}}>
+                      <label style={{fontSize:".8rem",fontWeight:700,color:"var(--dt)",marginBottom:7,display:"block"}}>
+                        Donate to Program {fc.program.required ? "*" : "(Optional)"}
+                      </label>
+                      <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
+                        {programsList.map(p => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setProg(p)}
+                            style={{
+                              padding:"5px 13px",
+                              borderRadius:20,
+                              fontSize:".78rem",
+                              fontWeight:600,
+                              background:prog===p?"var(--dt)":"var(--tl)",
+                              color:prog===p?"white":"var(--dt)",
+                              border:`1px solid ${prog===p?"var(--dt)":"var(--bd)"}`,
+                              cursor:"pointer",
+                              transition:"all .2s"
+                            }}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Donor Details Grid */}
                   <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:12,marginBottom:16}}>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Full Name *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Enter your full name"
-                        value={form.name}
-                        onChange={e => setForm({...form, name: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
-                      />
-                    </div>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Mobile Number *</label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="e.g. 9876543210"
-                        value={form.phone}
-                        onChange={e => setForm({...form, phone: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
-                      />
-                    </div>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Country *</label>
-                      <input
-                        type="text"
-                        required
-                        list="donate-countries-list"
-                        placeholder="e.g. India"
-                        value={form.country}
-                        onChange={e => setForm({...form, country: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
-                      />
-                      <datalist id="donate-countries-list">
-                        <option value="India"/>
-                        <option value="United States"/>
-                        <option value="United Kingdom"/>
-                        <option value="Canada"/>
-                        <option value="Australia"/>
-                        <option value="United Arab Emirates"/>
-                        <option value="Singapore"/>
-                      </datalist>
-                    </div>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Location (City / State) *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Mumbai, Maharashtra"
-                        value={form.location}
-                        onChange={e => setForm({...form, location: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
-                      />
-                    </div>
-                    <div style={{gridColumn:"1/-1"}}>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>Address *</label>
-                      <textarea
-                        required
-                        rows={2}
-                        placeholder="House/Flat No., Street, Area, PIN Code"
-                        value={form.address}
-                        onChange={e => setForm({...form, address: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",resize:"vertical"}}
-                      />
-                    </div>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
-                        Email Address {payMethod === "razorpay" ? "*" : "(Optional)"}
-                      </label>
-                      <input
-                        type="email"
-                        required={payMethod === "razorpay"}
-                        placeholder="For 80G receipt"
-                        value={form.email}
-                        onChange={e => setForm({...form, email: e.target.value})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
-                      />
-                    </div>
-                    <div>
-                      <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>PAN Number (Optional, for 80G)</label>
-                      <input
-                        type="text"
-                        placeholder="ABCDE1234F"
-                        value={form.pan}
-                        onChange={e => setForm({...form, pan: e.target.value.toUpperCase()})}
-                        style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",textTransform:"uppercase"}}
-                      />
-                    </div>
+                    {fc.name.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Full Name {fc.name.required ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          required={fc.name.required}
+                          placeholder="Enter your full name"
+                          value={form.name}
+                          onChange={e => setForm({...form, name: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                        />
+                      </div>
+                    )}
+                    {fc.phone.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Mobile Number {fc.phone.required ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="tel"
+                          required={fc.phone.required}
+                          placeholder="e.g. 9876543210"
+                          value={form.phone}
+                          onChange={e => setForm({...form, phone: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                        />
+                      </div>
+                    )}
+                    {fc.country.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Country {fc.country.required ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          required={fc.country.required}
+                          list="donate-countries-list"
+                          placeholder="e.g. India"
+                          value={form.country}
+                          onChange={e => setForm({...form, country: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                        />
+                        <datalist id="donate-countries-list">
+                          <option value="India"/>
+                          <option value="United States"/>
+                          <option value="United Kingdom"/>
+                          <option value="Canada"/>
+                          <option value="Australia"/>
+                          <option value="United Arab Emirates"/>
+                          <option value="Singapore"/>
+                        </datalist>
+                      </div>
+                    )}
+                    {fc.location.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Location (City / State) {fc.location.required ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          required={fc.location.required}
+                          placeholder="e.g. Mumbai, Maharashtra"
+                          value={form.location}
+                          onChange={e => setForm({...form, location: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                        />
+                      </div>
+                    )}
+                    {fc.address.visible && (
+                      <div style={{gridColumn:"1/-1"}}>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Address {fc.address.required ? "*" : "(Optional)"}
+                        </label>
+                        <textarea
+                          required={fc.address.required}
+                          rows={2}
+                          placeholder="House/Flat No., Street, Area, PIN Code"
+                          value={form.address}
+                          onChange={e => setForm({...form, address: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",resize:"vertical"}}
+                        />
+                      </div>
+                    )}
+                    {fc.email.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          Email Address {(fc.email.required || payMethod === "razorpay") ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="email"
+                          required={fc.email.required || payMethod === "razorpay"}
+                          placeholder="For 80G receipt"
+                          value={form.email}
+                          onChange={e => setForm({...form, email: e.target.value})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                        />
+                      </div>
+                    )}
+                    {fc.pan.visible && (
+                      <div>
+                        <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                          PAN Number {fc.pan.required ? "* (for 80G)" : "(Optional, for 80G)"}
+                        </label>
+                        <input
+                          type="text"
+                          required={fc.pan.required}
+                          placeholder="ABCDE1234F"
+                          value={form.pan}
+                          onChange={e => setForm({...form, pan: e.target.value.toUpperCase()})}
+                          style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",textTransform:"uppercase"}}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Amount Selection */}
@@ -23555,6 +23612,65 @@ function PaymentSettings({ mob, C, setC, auth }) {
           })()}
         </div>
         
+        {/* ── DONOR FORM FIELDS CONFIGURATION (SHOW / HIDE & MANDATORY / OPTIONAL) ── */}
+        <div style={{background:"#F8FAFC",border:"1.5px solid #CBD5E1",borderRadius:12,padding:16,marginBottom:18}}>
+          <div style={{fontSize:".88rem",fontWeight:700,color:"var(--dt)",marginBottom:4,display:"flex",alignItems:"center",gap:8}}>
+            <span>📋</span> Donor Form Fields (Keep / Hide &amp; Mandatory / Optional)
+          </div>
+          <p style={{fontSize:".75rem",color:"var(--mu)",marginTop:0,marginBottom:12}}>
+            Decide which fields appear on the public donation form and whether each field is mandatory. (Amount is always required.)
+          </p>
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",border:"1px solid #E2E8F0"}}>
+              <thead>
+                <tr style={{background:"#F1F5F9",borderBottom:"1px solid #E2E8F0",textAlign:"left",fontSize:".75rem",color:"var(--dt)"}}>
+                  <th style={{padding:"9px 12px"}}>Field Name</th>
+                  <th style={{padding:"9px 12px",textAlign:"center",width:120}}>Show on Form</th>
+                  <th style={{padding:"9px 12px",textAlign:"center",width:130}}>Mandatory (*)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(() => {
+                  const cfg = getDonateFieldCfg(draft.donate);
+                  const updateFieldFlag = (fieldKey, prop, val) => {
+                    const nextAll = getDonateFieldCfg(draft.donate);
+                    const cur = { ...nextAll[fieldKey], [prop]: val };
+                    if (prop === "visible" && !val) cur.required = false;
+                    nextAll[fieldKey] = cur;
+                    upd("donate.formFields", nextAll);
+                  };
+                  return Object.entries(cfg).map(([key, item]) => (
+                    <tr key={key} style={{borderBottom:"1px solid #F1F5F9",opacity:item.visible?1:0.55}}>
+                      <td style={{padding:"9px 12px",fontSize:".82rem",fontWeight:600,color:"var(--dt)"}}>{item.label}</td>
+                      <td style={{padding:"9px 12px",textAlign:"center"}}>
+                        <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:".78rem",fontWeight:600,color:item.visible?"#166534":"var(--mu)"}}>
+                          <input
+                            type="checkbox"
+                            checked={item.visible}
+                            onChange={e => updateFieldFlag(key, "visible", e.target.checked)}
+                          />
+                          {item.visible ? "Keep" : "Hidden"}
+                        </label>
+                      </td>
+                      <td style={{padding:"9px 12px",textAlign:"center"}}>
+                        <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:item.visible?"pointer":"not-allowed",fontSize:".78rem",fontWeight:600,color:item.required?"#C2410C":"var(--mu)"}}>
+                          <input
+                            type="checkbox"
+                            disabled={!item.visible}
+                            checked={item.visible && item.required}
+                            onChange={e => updateFieldFlag(key, "required", e.target.checked)}
+                          />
+                          {item.visible && item.required ? "Mandatory" : "Optional"}
+                        </label>
+                      </td>
+                    </tr>
+                  ));
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div className="cf">
           <label className="cl">Donation Program Categories</label>
           <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:8}}>
