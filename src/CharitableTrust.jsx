@@ -8729,7 +8729,7 @@ function ContentEditor({ C, setC, setPage, auth, hasAccess, master }) {
   const [draft, setDraft] = useState(()=>getDraft(C));
   const [toast,    setToast]    = useState(null); // null | "saving" | "saved" | "error"
   const [toastMsg, setToastMsg] = useState("");
-  const [exp, setExp] = useState({});
+  const [exp, setExp] = useState({ donate: true });
   const [uploading, setUploading] = useState(false);
   const [mediaPickerConfig, setMediaPickerConfig] = useState(null);
   const fileRef = useRef();
@@ -23705,7 +23705,7 @@ function PaymentSettings({ mob, C, setC, auth }) {
       return n;
     });
   };
-  const [exp, setExp] = useState({});
+  const [exp, setExp] = useState({ donate: true });
 
   return (
     <EditorContext.Provider value={{ draft, gv, upd, moveItem, delItem, addItem, mob, exp, setExp }}>
@@ -23738,7 +23738,7 @@ function PaymentSettings({ mob, C, setC, auth }) {
         <F label="Social Share Description (OG / WhatsApp)" path="seoOgDesc" ta/>
       </Sec>
 
-      <Sec id="donate" icon="❤️" label="Donation Section">
+      <Sec id="donate" icon="❤️" label="Donation & Receipt Builder">
         <F label="Section Heading" path="donate.heading"/>
         <F label="Subtext" path="donate.subtext" ta/>
         <F label="Security Note" path="donate.note"/>
@@ -24036,7 +24036,7 @@ function PaymentSettings({ mob, C, setC, auth }) {
           )}
         </div>
 
-        <div className="cf">
+        <div className="cf" style={{marginBottom:20}}>
           <label className="cl">Donation Program Categories</label>
           <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:8}}>
             {(draft.donate.programs || []).map((pt,i)=>(
@@ -24054,126 +24054,134 @@ function PaymentSettings({ mob, C, setC, auth }) {
           <AddBtn label="Program Category" onClick={()=>addItem("donate.programs","New Category")}/>
         </div>
 
-      </Sec>
-      
-      <div style={{background:"white", borderRadius:12, border:"1px solid var(--bd)", padding:20, marginBottom:32, boxShadow:"0 4px 16px rgba(0,0,0,0.05)"}}>
-        <h3 style={{fontFamily:"'Playfair Display',serif",fontWeight:700,color:"var(--dt)",fontSize:"1.2rem",marginTop:0,marginBottom:16}}>Receipt Template Builder</h3>
-        
-        <div className="cf" style={{marginBottom: 24}}>
-          <label className="cl">80G Receipt Template Image</label>
-          <div style={{display:"flex",flexDirection:"column",gap:8}}>
-            {draft.donate.receiptTemplate && (
-               <img src={resolveMediaUrl(draft.donate.receiptTemplate, draft)} style={{width:"100%",maxHeight:150,objectFit:"contain",border:"1px solid var(--bd)",borderRadius:8,background:"#f5f5f5"}} alt="Template"/>
-            )}
-            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-              <button
-                type="button"
-                onClick={() => setShowReceiptMediaModal(true)}
-                style={{padding:"7px 14px",borderRadius:8,border:"none",background:"#4F46E5",color:"white",fontWeight:700,fontSize:".78rem",cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:5}}
-              >
-                📁 Choose from Media Library
-              </button>
-              <label style={{padding:"7px 14px",borderRadius:8,border:"2px solid var(--sf)",background:"#FFF4EC",color:"var(--sf)",fontWeight:700,fontSize:".78rem",cursor:!auth?.idToken||uploading?"not-allowed":"pointer",opacity:!auth?.idToken?.5:1,fontFamily:"inherit",display:"inline-block"}}>
-                {uploading ? "Uploading..." : "Upload Template Image"}
-                <input type="file" accept="image/*" disabled={uploading||!auth?.idToken} style={{display:"none"}} onChange={(e) => {
-                  const file = e.target.files[0]; if(!file) return;
-                  if (!auth?.idToken) { alert("Please login to upload."); return; }
-                  setUploading(true);
-                  try {
-                    const reader = new FileReader();
-                    reader.onload = (event) => {
-                       const img = new Image();
-                       img.onload = () => {
-                          const canvas = document.createElement('canvas');
-                          let w = img.width; let h = img.height;
-                          if (w > 1200) { h = Math.round((1200/w)*h); w = 1200; }
-                          canvas.width = w; canvas.height = h;
-                          const ctx = canvas.getContext('2d');
-                          ctx.drawImage(img, 0, 0, w, h);
-                          const b64 = canvas.toDataURL('image/jpeg', 0.85);
-                          upd("donate.receiptTemplate", b64);
-                          alert("Template uploaded successfully!");
-                          setUploading(false);
-                       };
-                       img.src = event.target.result;
-                    };
-                    reader.readAsDataURL(file);
-                  } catch(err) { alert("Upload failed: " + err.message); setUploading(false); }
-                }} />
-              </label>
+        {/* ── MERGED RECEIPT TEMPLATE BUILDER ── */}
+        <div style={{background:"#F8FAFC", borderRadius:12, border:"1.5px solid #CBD5E1", padding:18, marginBottom:18}}>
+          <h3 style={{fontFamily:"'Playfair Display',serif",fontWeight:700,color:"var(--dt)",fontSize:"1.1rem",marginTop:0,marginBottom:14,display:"flex",alignItems:"center",gap:8}}>
+            <span>🧾</span> Receipt Template Builder
+          </h3>
+          
+          <div className="cf" style={{marginBottom: 18}}>
+            <label className="cl">80G Receipt Template Image</label>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
               {draft.donate.receiptTemplate && (
-                <button type="button" onClick={() => upd("donate.receiptTemplate", null)} style={{padding:"7px 14px",borderRadius:8,border:"1px solid #F5B8B8",background:"#FEF0EF",color:"#C0392B",cursor:"pointer",fontSize:".78rem",fontWeight:700}}>Remove Template</button>
+                 <img src={resolveMediaUrl(draft.donate.receiptTemplate, draft)} style={{width:"100%",maxHeight:150,objectFit:"contain",border:"1px solid var(--bd)",borderRadius:8,background:"white"}} alt="Template"/>
               )}
+              <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptMediaModal(true)}
+                  style={{padding:"7px 14px",borderRadius:8,border:"none",background:"#4F46E5",color:"white",fontWeight:700,fontSize:".78rem",cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:5}}
+                >
+                  📁 Choose from Media Library
+                </button>
+                <label style={{padding:"7px 14px",borderRadius:8,border:"2px solid var(--sf)",background:"#FFF4EC",color:"var(--sf)",fontWeight:700,fontSize:".78rem",cursor:!auth?.idToken||uploading?"not-allowed":"pointer",opacity:!auth?.idToken?.5:1,fontFamily:"inherit",display:"inline-block"}}>
+                  {uploading ? "Uploading..." : "Upload Template Image"}
+                  <input type="file" accept="image/*" disabled={uploading||!auth?.idToken} style={{display:"none"}} onChange={(e) => {
+                    const file = e.target.files[0]; if(!file) return;
+                    if (!auth?.idToken) { alert("Please login to upload."); return; }
+                    setUploading(true);
+                    try {
+                      const reader = new FileReader();
+                      reader.onload = (event) => {
+                         const img = new Image();
+                         img.onload = () => {
+                            const canvas = document.createElement('canvas');
+                            let w = img.width; let h = img.height;
+                            if (w > 1200) { h = Math.round((1200/w)*h); w = 1200; }
+                            canvas.width = w; canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, w, h);
+                            const b64 = canvas.toDataURL('image/jpeg', 0.85);
+                            upd("donate.receiptTemplate", b64);
+                            alert("Template uploaded successfully!");
+                            setUploading(false);
+                         };
+                         img.src = event.target.result;
+                      };
+                      reader.readAsDataURL(file);
+                    } catch(err) { alert("Upload failed: " + err.message); setUploading(false); }
+                  }} />
+                </label>
+                {draft.donate.receiptTemplate && (
+                  <button type="button" onClick={() => upd("donate.receiptTemplate", null)} style={{padding:"7px 14px",borderRadius:8,border:"1px solid #F5B8B8",background:"#FEF0EF",color:"#C0392B",cursor:"pointer",fontSize:".78rem",fontWeight:700}}>Remove Template</button>
+                )}
+              </div>
+              <span style={{fontSize:".75rem",color:"var(--mu)"}}>Upload a blank PNG/JPG template or select from Media Library. Text will be overlaid automatically.</span>
             </div>
-            <span style={{fontSize:".75rem",color:"var(--mu)"}}>Upload a blank PNG/JPG template or select from Media Library. Text will be overlaid automatically.</span>
           </div>
+
+          {draft.donate.receiptTemplate && (
+            <>
+              <TemplateMapper 
+                imgUrl={resolveMediaUrl(draft.donate.receiptTemplate, draft)} 
+                mapData={draft.donate.receiptMap} 
+                fontSize={draft.donate.receiptFontSize}
+                onChange={(map, size) => { 
+                   upd("donate.receiptMap", map); 
+                   upd("donate.receiptFontSize", size); 
+                }} 
+              />
+              <div style={{marginTop: 16, background: "rgba(200,134,10,.06)", border: "1px dashed rgba(200,134,10,.35)", padding: 14, borderRadius: 8}}>
+                <h4 style={{fontSize: ".9rem", marginTop: 0, marginBottom: 6}}>Test Your Mapping</h4>
+                <p style={{fontSize: ".78rem", color: "var(--mu)", marginTop: 0, marginBottom: 10}}>Generate a test receipt with dummy data to see how your layout looks on an actual PDF before saving.</p>
+                <button 
+                  type="button"
+                  className="bs" 
+                  onClick={async () => {
+                    try {
+                      const dummy_r = {
+                        id: "DON-TEST-12345",
+                        name: "Test Donor Name",
+                        amount: 5100,
+                        date: new Date().toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'}),
+                        pan: "ABCDE1234F",
+                        program: "Education",
+                        paymentMode: "Manual UPI"
+                      };
+                      const url = await generateReceiptPDF(dummy_r, draft, "view");
+                      window.open(url, "_blank");
+                    } catch(e) {
+                      alert("Failed to generate test PDF");
+                    }
+                  }}
+                  style={{padding: "8px 16px", borderRadius: 8, fontSize: ".83rem", fontWeight: 700}}
+                >
+                  Generate Test PDF
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        {draft.donate.receiptTemplate && (
-          <>
-            <TemplateMapper 
-              imgUrl={resolveMediaUrl(draft.donate.receiptTemplate, draft)} 
-              mapData={draft.donate.receiptMap} 
-              fontSize={draft.donate.receiptFontSize}
-              onChange={(map, size) => { 
-                 upd("donate.receiptMap", map); 
-                 upd("donate.receiptFontSize", size); 
-              }} 
-            />
-            <div style={{marginTop: 16, background: "rgba(200,134,10,.05)", border: "1px dashed rgba(200,134,10,.3)", padding: 16, borderRadius: 8}}>
-              <h4 style={{fontSize: ".9rem", marginTop: 0, marginBottom: 8}}>Test Your Mapping</h4>
-              <p style={{fontSize: ".8rem", color: "var(--mu)", marginTop: 0, marginBottom: 12}}>Generate a test receipt with dummy data to see how your layout looks on an actual PDF before saving.</p>
-              <button 
-                className="bs" 
-                onClick={async () => {
-                  try {
-                    const dummy_r = {
-                      id: "DON-TEST-12345",
-                      name: "Test Donor Name",
-                      amount: 5100,
-                      date: new Date().toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'}),
-                      pan: "ABCDE1234F",
-                      program: "Education"
-                    };
-                    const url = await generateReceiptPDF(dummy_r, draft, "view");
-                    window.open(url, "_blank");
-                  } catch(e) {
-                    alert("Failed to generate test PDF");
-                  }
-                }}
-                style={{padding: "8px 16px", borderRadius: 8, fontSize: ".85rem", fontWeight: 700}}
-              >
-                Generate Test PDF
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div style={{background:"white", borderRadius:12, border:"1px solid var(--bd)", padding:20, marginBottom:32, boxShadow:"0 4px 16px rgba(0,0,0,0.05)"}}>
-        <h3 style={{fontFamily:"'Playfair Display',serif",fontWeight:700,color:"var(--dt)",fontSize:"1.2rem",marginTop:0,marginBottom:16}}>Sequential Receipt Numbering</h3>
-        <div style={{display:"flex", gap: 16, flexWrap:"wrap"}}>
-          <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
-             Prefix
-             <input type="text" className="it" value={draft.donate?.receiptPrefix || ""} onChange={e => upd("donate.receiptPrefix", e.target.value)} placeholder="e.g. VGCT/" style={{width: 100}} />
-          </label>
-          <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
-             Include Year?
-             <input type="checkbox" checked={draft.donate?.receiptIncYear || false} onChange={e => upd("donate.receiptIncYear", e.target.checked)} />
-          </label>
-          <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
-             Next Number
-             <input type="number" className="it" value={draft.donate?.receiptNextNum || 1} onChange={e => upd("donate.receiptNextNum", parseInt(e.target.value) || 1)} style={{width: 100}} />
-          </label>
-          <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
-             Suffix
-             <input type="text" className="it" value={draft.donate?.receiptSuffix || ""} onChange={e => upd("donate.receiptSuffix", e.target.value)} placeholder="e.g. /80G" style={{width: 100}} />
-          </label>
+        {/* ── MERGED SEQUENTIAL RECEIPT NUMBERING ── */}
+        <div style={{background:"#F8FAFC", borderRadius:12, border:"1.5px solid #CBD5E1", padding:18, marginBottom:6}}>
+          <h3 style={{fontFamily:"'Playfair Display',serif",fontWeight:700,color:"var(--dt)",fontSize:"1.1rem",marginTop:0,marginBottom:14,display:"flex",alignItems:"center",gap:8}}>
+            <span>🔢</span> Sequential Receipt Numbering
+          </h3>
+          <div style={{display:"flex", gap: 16, flexWrap:"wrap"}}>
+            <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
+               Prefix
+               <input type="text" className="it" value={draft.donate?.receiptPrefix || ""} onChange={e => upd("donate.receiptPrefix", e.target.value)} placeholder="e.g. VGCT/" style={{width: 100}} />
+            </label>
+            <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
+               Include Year?
+               <input type="checkbox" checked={draft.donate?.receiptIncYear || false} onChange={e => upd("donate.receiptIncYear", e.target.checked)} />
+            </label>
+            <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
+               Next Number
+               <input type="number" className="it" value={draft.donate?.receiptNextNum || 1} onChange={e => upd("donate.receiptNextNum", parseInt(e.target.value) || 1)} style={{width: 100}} />
+            </label>
+            <label style={{display:"flex", flexDirection:"column", gap:8, fontSize:".85rem", fontWeight:600, color:"var(--dt)"}}>
+               Suffix
+               <input type="text" className="it" value={draft.donate?.receiptSuffix || ""} onChange={e => upd("donate.receiptSuffix", e.target.value)} placeholder="e.g. /80G" style={{width: 100}} />
+            </label>
+          </div>
+          <p style={{fontSize: ".8rem", color: "var(--mu)", marginTop: 12, marginBottom: 0}}>
+             Next receipt will be generated as: <strong style={{color:"var(--sf)"}}>{draft.donate?.receiptPrefix || ""}{draft.donate?.receiptIncYear ? `${new Date().getFullYear()}-${(new Date().getFullYear()+1).toString().slice(2)}/` : ""}{draft.donate?.receiptNextNum || 1}{draft.donate?.receiptSuffix || ""}</strong>
+          </p>
         </div>
-        <p style={{fontSize: ".8rem", color: "var(--mu)", marginTop: 12, marginBottom: 0}}>
-           Next receipt will be generated as: <strong style={{color:"var(--sf)"}}>{draft.donate?.receiptPrefix || ""}{draft.donate?.receiptIncYear ? `${new Date().getFullYear()}-${(new Date().getFullYear()+1).toString().slice(2)}/` : ""}{draft.donate?.receiptNextNum || 1}{draft.donate?.receiptSuffix || ""}</strong>
-        </p>
-      </div>
+
+      </Sec>
 
 
         {showReceiptMediaModal && (
