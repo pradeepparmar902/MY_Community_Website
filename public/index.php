@@ -82,19 +82,58 @@ if (is_array($cfg)) {
     $ogTitle   = trim((string)($cfg['seoOgTitle'] ?? $title));
     $ogDesc    = trim((string)($cfg['seoOgDesc'] ?? $desc));
 
-    // Resolve logo URL (supports media:// IDs and relative paths; skips data: base64 for crawlers)
-    $rawLogo = trim((string)($cfg['trust']['logo'] ?? ''));
-    if (strpos($rawLogo, 'media://') === 0 && !empty($cfg['mediaLibrary']) && is_array($cfg['mediaLibrary'])) {
+    // Resolve logo URL (supports trust.logo object {url:...} or string, media:// IDs via mediaLibrary or template_assets API, and relative paths)
+    $logoField = $cfg['trust']['logo'] ?? '';
+    $rawLogo = '';
+    if (is_array($logoField)) {
+        $rawLogo = trim((string)($logoField['url'] ?? $logoField['imageUrl'] ?? $logoField['src'] ?? ''));
+    } elseif (is_string($logoField)) {
+        $rawLogo = trim($logoField);
+    }
+
+    if (strpos($rawLogo, 'media://') === 0) {
         $mId = substr($rawLogo, 8);
-        foreach ($cfg['mediaLibrary'] as $item) {
-            if (($item['id'] ?? '') === $mId && !empty($item['url'])) {
-                $rawLogo = trim((string)$item['url']);
-                break;
+        $resolvedMedia = '';
+        if (!empty($cfg['mediaLibrary']) && is_array($cfg['mediaLibrary'])) {
+            foreach ($cfg['mediaLibrary'] as $item) {
+                if (($item['id'] ?? '') === $mId && !empty($item['url'])) {
+                    $resolvedMedia = trim((string)$item['url']);
+                    break;
+                }
             }
         }
+        if ($resolvedMedia === '' && $origin && $mId !== '') {
+            $assetUrl = $origin . '/api.php/template_assets/' . rawurlencode($mId);
+            $aRaw = false;
+            if (function_exists('curl_init')) {
+                $ch = curl_init($assetUrl);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 2);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                $aRaw = curl_exec($ch);
+                curl_close($ch);
+            } else {
+                $ctx = stream_context_create(['http' => ['timeout' => 2]]);
+                $aRaw = @file_get_contents($assetUrl, false, $ctx);
+            }
+            if ($aRaw) {
+                $aDoc = json_decode($aRaw, true);
+                $aStr = $aDoc['fields']['data']['stringValue'] ?? null;
+                if (is_string($aStr)) {
+                    $aParsed = json_decode($aStr, true);
+                    if (is_array($aParsed) && !empty($aParsed['url'])) {
+                        $resolvedMedia = trim((string)$aParsed['url']);
+                    }
+                }
+            }
+        }
+        $rawLogo = $resolvedMedia;
     }
+
     $logoUrl = '';
-    if ($rawLogo !== '' && stripos($rawLogo, 'data:') !== 0 && stripos($rawLogo, 'media://') !== 0) {
+    if ($rawLogo !== '' && $rawLogo !== 'Array' && stripos($rawLogo, 'data:') !== 0 && stripos($rawLogo, 'media://') !== 0) {
         if (preg_match('#^https?://#i', $rawLogo)) {
             $logoUrl = $rawLogo;
         } elseif ($origin) {
