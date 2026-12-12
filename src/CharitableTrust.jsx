@@ -3248,6 +3248,12 @@ const getDonateFieldCfg = (donateCfg) => {
 function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
   const d = C.donate || {};
   const fc = getDonateFieldCfg(d);
+  const attachedForm = (d.formSource === "custom" && d.customFormId)
+    ? (C.forms || []).find(f => f.id === d.customFormId) || null
+    : null;
+  const useCustomForm = Boolean(attachedForm && Array.isArray(attachedForm.fields) && attachedForm.fields.length > 0);
+  const [customFormData, setCustomFormData] = useState({});
+  const [customFileUploading, setCustomFileUploading] = useState({});
   const programsList = (Array.isArray(d.programs) && d.programs.length > 0)
     ? d.programs
     : ["General","Education","Healthcare","Women","Environment","Relief"];
@@ -3320,8 +3326,76 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
     ? `upi://pay?pa=${encodeURIComponent(cleanUpiId)}&pn=${encodeURIComponent(upiPayeeName)}&am=${final}&cu=INR&tn=${encodeURIComponent(upiTxnNote)}`
     : "";
 
+  const getCustomFieldKey = (f, idx, allF) => {
+    let fKey = (f.dataKey || f.label)?.trim() || `Field_${idx + 1}`;
+    const firstMatchingIdx = allF.findIndex(ff => ((ff.dataKey || ff.label)?.trim()) === fKey);
+    if (firstMatchingIdx !== -1 && firstMatchingIdx !== idx) fKey = `${fKey}_${idx + 1}`;
+    return fKey;
+  };
+
+  const isCustomFieldVisible = (f, allF) => {
+    let logicRules = [];
+    if (f.logicRules && f.logicRules.length > 0) {
+      logicRules = f.logicRules.filter(r => r.dependsOn && r.dependsValue);
+    } else if (f.dependsOn && f.dependsValue) {
+      logicRules = [{ dependsOn: f.dependsOn, dependsValue: f.dependsValue }];
+    }
+    if (logicRules.length === 0) return true;
+    return (f.logicCondition === "AND" ? logicRules.every : logicRules.some).call(logicRules, rule => {
+      const parentIdx = allF.findIndex(ff => ff.label === rule.dependsOn || ff.dataKey === rule.dependsOn);
+      const parentField = parentIdx !== -1 ? allF[parentIdx] : null;
+      const parentKey = parentField ? getCustomFieldKey(parentField, parentIdx, allF) : rule.dependsOn;
+      const parentVal = customFormData[parentKey];
+      if (parentVal === undefined || parentVal === null) return false;
+      return String(parentVal).trim().toLowerCase() === String(rule.dependsValue).trim().toLowerCase();
+    });
+  };
+
+  const extractCustomStandard = (dataObj) => {
+    const entries = Object.entries(dataObj || {});
+    const findVal = (patterns) => {
+      for (const [k, v] of entries) {
+        if (v === undefined || v === null || String(v).trim() === "") continue;
+        const lk = k.toLowerCase();
+        if (patterns.some(p => lk.includes(p))) {
+          return String(v).includes("|") ? String(v).split("|").map(s => s.trim()).filter(Boolean).join(" ") : String(v).trim();
+        }
+      }
+      return "";
+    };
+    return {
+      name: findVal(["full name", "fullname", "donor name", "name"]) || globalProfile?.name || "Donor",
+      phone: findVal(["mobile", "phone", "whatsapp", "contact"]) || globalProfile?.mobile || "",
+      email: findVal(["email", "e-mail"]) || globalProfile?.email || "",
+      country: findVal(["country"]),
+      location: findVal(["location", "city", "town", "village", "area", "state"]),
+      address: findVal(["address", "residence"]),
+      pan: findVal(["pan"]).toUpperCase(),
+      vibhag: findVal(["vibhag"])
+    };
+  };
+
   const validateForm = () => {
     if (!final || final <= 0) return "Please enter a valid donation amount.";
+    if (useCustomForm) {
+      const allF = attachedForm.fields || [];
+      for (let idx = 0; idx < allF.length; idx++) {
+        const f = allF[idx];
+        if (!isCustomFieldVisible(f, allF)) continue;
+        if (!f.required) continue;
+        const fKey = getCustomFieldKey(f, idx, allF);
+        const val = customFormData[fKey];
+        if (f.type === "fullname") {
+          const parts = String(val || "||").split("|");
+          if (!(parts[0] || "").trim() || !(parts[2] || "").trim()) {
+            return `Please fill required field: ${f.label || fKey}`;
+          }
+        } else if (!val || String(val).trim() === "") {
+          return `Please fill required field: ${f.label || fKey}`;
+        }
+      }
+      return "";
+    }
     if (fc.program.visible && fc.program.required && !prog) return "Please select a Program.";
     if (fc.name.visible && fc.name.required && !form.name.trim()) return "Please enter your Full Name.";
     if (fc.phone.visible && fc.phone.required && (!form.phone.trim() || form.phone.replace(/\D/g, "").length < 7)) return "Please enter a valid Mobile Number.";
@@ -3333,22 +3407,56 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
     return "";
   };
 
-  const buildDonationPayload = (overrides = {}) => ({
-    name: fc.name.visible ? form.name.trim() : (form.name.trim() || "Donor"),
-    phone: fc.phone.visible ? form.phone.trim() : "",
-    email: fc.email.visible ? form.email.trim() : "",
-    country: fc.country.visible ? form.country.trim() : "",
-    location: fc.location.visible ? form.location.trim() : "",
-    address: fc.address.visible ? form.address.trim() : "",
-    pan: fc.pan.visible ? form.pan.trim().toUpperCase() : "",
-    amount: final,
-    program: fc.program.visible ? (prog || "General") : "General",
-    recurring: rec,
-    date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-    id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
-    submitterMob: globalProfile?.mobile || form.phone.trim(),
-    ...overrides
-  });
+  const buildDonationPayload = (overrides = {}) => {
+    if (useCustomForm) {
+      const cleanCustom = {};
+      Object.entries(customFormData).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== "") {
+          cleanCustom[k] = typeof v === "string" && v.includes("|")
+            ? v.split("|").map(s => s.trim()).filter(Boolean).join(" ")
+            : v;
+        }
+      });
+      const std = extractCustomStandard(cleanCustom);
+      return {
+        ...cleanCustom,
+        customFormData: cleanCustom,
+        customFormId: attachedForm.id,
+        customFormName: attachedForm.name || attachedForm.id,
+        name: std.name,
+        phone: std.phone,
+        email: std.email,
+        country: std.country,
+        location: std.location,
+        address: std.address,
+        pan: std.pan,
+        ...(std.vibhag ? { vibhag: std.vibhag } : {}),
+        amount: final,
+        program: prog || attachedForm.name || "General",
+        recurring: rec,
+        date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+        id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
+        submitterMob: globalProfile?.mobile || std.phone || "",
+        ...overrides
+      };
+    }
+    return {
+      name: fc.name.visible ? form.name.trim() : (form.name.trim() || "Donor"),
+      phone: fc.phone.visible ? form.phone.trim() : "",
+      email: fc.email.visible ? form.email.trim() : "",
+      country: fc.country.visible ? form.country.trim() : "",
+      location: fc.location.visible ? form.location.trim() : "",
+      address: fc.address.visible ? form.address.trim() : "",
+      pan: fc.pan.visible ? form.pan.trim().toUpperCase() : "",
+      amount: final,
+      program: fc.program.visible ? (prog || "General") : "General",
+      recurring: rec,
+      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      id: `DON-${Math.floor(100000 + Math.random() * 900000)}`,
+      submitterMob: globalProfile?.mobile || form.phone.trim(),
+      ...overrides
+    };
+  };
 
   const handleSubmitForm = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
@@ -3466,6 +3574,7 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
     setUtrInput("");
     setFormErr("");
     setCamt("");
+    setCustomFormData({});
     setForm({
       name: globalProfile?.name || globalProfile?.['Full Name'] || globalProfile?.displayName || "",
       phone: globalProfile?.mobile || globalProfile?.['Mobile Number'] || "",
@@ -3494,7 +3603,7 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
           {step === 3 ? (
             <div style={{textAlign:"center",padding:"28px 12px"}}>
               <div style={{fontSize:"3.5rem",marginBottom:14}}>🎉</div>
-              <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:"1.6rem",color:"var(--dt)",marginBottom:10}}>Thank You, {form.name || "Donor"}!</h3>
+              <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:"1.6rem",color:"var(--dt)",marginBottom:10}}>Thank You, {savedDonation?.name || form.name || "Donor"}!</h3>
               <p style={{color:"var(--tm2)",marginBottom:6}}>
                 Your donation of <strong style={{color:"var(--sf)"}}>Rs.{final.toLocaleString()}</strong> has been recorded.
               </p>
@@ -3586,7 +3695,7 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                   )}
 
                   {/* Program Selector */}
-                  {fc.program.visible && (
+                  {!useCustomForm && fc.program.visible && (
                     <div style={{marginBottom:16}}>
                       <label style={{fontSize:".8rem",fontWeight:700,color:"var(--dt)",marginBottom:7,display:"block"}}>
                         Donate to Program {fc.program.required ? "*" : "(Optional)"}
@@ -3616,7 +3725,165 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                     </div>
                   )}
 
-                  {/* Donor Details Grid */}
+                  {/* Attached Custom Form (from Form Builder / Event Registration) OR Built-in Donor Details Grid */}
+                  {useCustomForm ? (
+                    <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:12,marginBottom:16}}>
+                      {attachedForm.bannerImage && (
+                        <div style={{gridColumn:"1/-1",borderRadius:10,overflow:"hidden",border:"1px solid var(--bd)"}}>
+                          <img src={resolveMediaUrl(attachedForm.bannerImage, C)} alt={attachedForm.name || "Donation Form"} style={{width:"100%",maxHeight:150,objectFit:"cover",display:"block"}} />
+                        </div>
+                      )}
+                      {attachedForm.instructions && (
+                        <div
+                          className="rich-instructions"
+                          style={{gridColumn:"1/-1",background:"#FFFBF4",border:"1px solid #FFE8C5",padding:"11px 14px",borderRadius:10,fontSize:".83rem",color:"var(--tx)",lineHeight:1.5}}
+                          dangerouslySetInnerHTML={{__html: cleanFormInstructions(attachedForm.instructions)}}
+                        />
+                      )}
+                      {(attachedForm.fields || []).map((f, idx) => {
+                        const allF = attachedForm.fields || [];
+                        if (!isCustomFieldVisible(f, allF)) return null;
+                        const fKey = getCustomFieldKey(f, idx, allF);
+                        const spanFull = f.type === "address" || f.type === "textarea" || f.type === "file" || f.type === "image" || f.type === "fullname";
+                        return (
+                          <div key={idx} style={{gridColumn:(spanFull || mob) ? "1/-1" : "auto"}}>
+                            <label style={{fontSize:".8rem",fontWeight:600,color:"var(--tx)",marginBottom:4,display:"block"}}>
+                              {f.label || fKey} {f.required ? <span style={{color:"#DC2626"}}>*</span> : <span style={{color:"var(--mu)",fontWeight:400}}>(Optional)</span>}
+                            </label>
+                            {f.type === "address" || f.type === "textarea" ? (
+                              <textarea
+                                required={Boolean(f.required)}
+                                rows={2}
+                                placeholder={f.placeholder || `Enter ${f.label || fKey}`}
+                                value={customFormData[fKey] || ""}
+                                onChange={e => setCustomFormData(prev => ({...prev, [fKey]: e.target.value}))}
+                                style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",resize:"vertical"}}
+                              />
+                            ) : f.type === "dropdown" ? (
+                              <SearchableDropdown
+                                required={Boolean(f.required)}
+                                value={customFormData[fKey] || ""}
+                                allowOther={Boolean(f.allowOther)}
+                                onChange={val => {
+                                  const autoPopulate = getMasterDataAutoPopulate(f.options, val, C, f) || {};
+                                  setCustomFormData(prev => ({...prev, [fKey]: val, ...autoPopulate}));
+                                }}
+                                options={resolveMasterDataOptions(f.options, C?.masterTables)}
+                                masterTables={C?.masterTables}
+                                placeholder={f.placeholder || "-- Search & Select --"}
+                              />
+                            ) : f.type === "gender" ? (
+                              <select
+                                required={Boolean(f.required)}
+                                value={customFormData[fKey] || ""}
+                                onChange={e => setCustomFormData(prev => ({...prev, [fKey]: e.target.value}))}
+                                style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit",background:"white"}}
+                              >
+                                <option value="">{f.placeholder || "-- Select Gender --"}</option>
+                                <option value="Male">Male</option>
+                                <option value="Female">Female</option>
+                                <option value="Other">Other</option>
+                              </select>
+                            ) : f.type === "fullname" ? (
+                              <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr 1fr",gap:8}}>
+                                <input
+                                  placeholder="First Name"
+                                  required={Boolean(f.required)}
+                                  value={(customFormData[fKey]?.split("|")[0]) || ""}
+                                  onChange={e => {
+                                    const parts = (customFormData[fKey] || "||").split("|");
+                                    parts[0] = e.target.value;
+                                    setCustomFormData(prev => ({...prev, [fKey]: parts.join("|")}));
+                                  }}
+                                  style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                                />
+                                <input
+                                  placeholder="Middle Name"
+                                  value={(customFormData[fKey]?.split("|")[1]) || ""}
+                                  onChange={e => {
+                                    const parts = (customFormData[fKey] || "||").split("|");
+                                    parts[1] = e.target.value;
+                                    setCustomFormData(prev => ({...prev, [fKey]: parts.join("|")}));
+                                  }}
+                                  style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                                />
+                                <input
+                                  placeholder="Last Name"
+                                  required={Boolean(f.required)}
+                                  value={(customFormData[fKey]?.split("|")[2]) || ""}
+                                  onChange={e => {
+                                    const parts = (customFormData[fKey] || "||").split("|");
+                                    parts[2] = e.target.value;
+                                    setCustomFormData(prev => ({...prev, [fKey]: parts.join("|")}));
+                                  }}
+                                  style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                                />
+                              </div>
+                            ) : f.type === "radio" ? (
+                              <div style={{display:"flex",gap:10,flexWrap:"wrap",padding:"6px 0"}}>
+                                {resolveMasterDataOptions(f.options, C?.masterTables).map(opt => (
+                                  <label key={opt} style={{display:"inline-flex",alignItems:"center",gap:5,fontSize:".84rem",cursor:"pointer"}}>
+                                    <input
+                                      type="radio"
+                                      name={`don_radio_${idx}`}
+                                      required={Boolean(f.required)}
+                                      checked={customFormData[fKey] === opt}
+                                      onChange={() => setCustomFormData(prev => ({...prev, [fKey]: opt}))}
+                                    />
+                                    {opt}
+                                  </label>
+                                ))}
+                              </div>
+                            ) : f.type === "checkbox" ? (
+                              <label style={{display:"inline-flex",alignItems:"center",gap:8,fontSize:".84rem",cursor:"pointer",padding:"6px 0"}}>
+                                <input
+                                  type="checkbox"
+                                  required={Boolean(f.required)}
+                                  checked={Boolean(customFormData[fKey])}
+                                  onChange={e => setCustomFormData(prev => ({...prev, [fKey]: e.target.checked ? "Yes" : ""}))}
+                                />
+                                {f.placeholder || f.label || fKey}
+                              </label>
+                            ) : f.type === "file" || f.type === "image" ? (
+                              <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 12px",borderRadius:8,border:"1.5px dashed var(--bd)",background:"#F8FAFC"}}>
+                                <input
+                                  type="file"
+                                  accept={f.type === "image" ? "image/*" : "*/*"}
+                                  disabled={Boolean(customFileUploading[fKey])}
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    setCustomFileUploading(prev => ({...prev, [fKey]: true}));
+                                    try {
+                                      const url = await fbUploadPublicFile(file, globalAuthToken, "donations");
+                                      if (url) setCustomFormData(prev => ({...prev, [fKey]: url}));
+                                    } catch (errUp) {
+                                      alert("File upload failed: " + (errUp.message || errUp));
+                                    } finally {
+                                      setCustomFileUploading(prev => ({...prev, [fKey]: false}));
+                                    }
+                                  }}
+                                />
+                                {customFileUploading[fKey] && <span style={{fontSize:".75rem",color:"var(--sf)",fontWeight:600}}>Uploading...</span>}
+                                {customFormData[fKey] && !customFileUploading[fKey] && (
+                                  <a href={customFormData[fKey]} target="_blank" rel="noreferrer" style={{fontSize:".76rem",color:"#16A34A",fontWeight:700}}>✓ Uploaded</a>
+                                )}
+                              </div>
+                            ) : (
+                              <input
+                                type={f.type === "phone" || f.type === "mobile" ? "tel" : (f.type || "text")}
+                                required={Boolean(f.required)}
+                                placeholder={f.placeholder || `Enter ${f.label || fKey}`}
+                                value={customFormData[fKey] || ""}
+                                onChange={e => setCustomFormData(prev => ({...prev, [fKey]: e.target.value}))}
+                                style={{width:"100%",padding:"10px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:".88rem",fontFamily:"inherit"}}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
                   <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:12,marginBottom:16}}>
                     {fc.name.visible && (
                       <div>
@@ -3734,6 +4001,7 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* Amount Selection */}
                   <div style={{marginBottom:14}}>
@@ -3811,7 +4079,13 @@ function Donate({ C, lang, globalProfile, globalAuthToken, onShowUserLogin }) {
                   {/* Summary Strip */}
                   <div style={{background:"var(--tl)",borderRadius:12,padding:"14px 16px",border:"1px solid #B8D8E8",marginBottom:20,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
                     <div>
-                      <div style={{fontSize:".76rem",color:"var(--tm2)"}}>Donor: <strong style={{color:"var(--dt)"}}>{form.name}</strong> ({form.location}, {form.country})</div>
+                      <div style={{fontSize:".76rem",color:"var(--tm2)"}}>
+                        Donor: <strong style={{color:"var(--dt)"}}>{savedDonation?.name || form.name || "Donor"}</strong>
+                        {(() => {
+                          const locStr = [savedDonation?.location || form.location, savedDonation?.country || form.country].filter(Boolean).join(", ");
+                          return locStr ? ` (${locStr})` : "";
+                        })()}
+                      </div>
                       <div style={{fontSize:".75rem",color:"var(--mu)",marginTop:2}}>Program: <strong>{prog}</strong> · Ref: <strong style={{fontFamily:"monospace"}}>{savedDonation?.id}</strong></div>
                     </div>
                     <div style={{textAlign:"right"}}>
@@ -15586,6 +15860,19 @@ function Donations({ mob, auth, C }) {
                     {r.address}
                   </div>
                 )}
+                {r.customFormData && Object.keys(r.customFormData).length > 0 && (
+                  <div style={{marginTop:4,padding:"4px 7px",borderRadius:6,background:"#F8FAFC",border:"1px solid #E2E8F0",maxWidth:260,fontSize:".67rem",color:"#334155",fontWeight:500,lineHeight:1.35}}>
+                    {r.customFormName && <div style={{fontWeight:700,color:"#0D4B5E",marginBottom:2}}>🧩 {r.customFormName}</div>}
+                    {Object.entries(r.customFormData).map(([ck, cv]) => (
+                      <div key={ck} style={{wordBreak:"break-word"}}>
+                        <span style={{color:"#64748B"}}>{ck}:</span>{" "}
+                        {typeof cv === "string" && /^https?:\/\//i.test(cv)
+                          ? <a href={cv} target="_blank" rel="noreferrer" style={{color:"#2563EB",textDecoration:"underline"}}>View File</a>
+                          : <span>{String(cv)}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </td>
               <td style={{padding:"10px 12px"}}>
                 <span style={{fontSize:".74rem",padding:"3px 8px",borderRadius:8,background:"#F1F5F9",color:"#334155",fontWeight:600,display:"inline-block"}}>
@@ -23612,63 +23899,141 @@ function PaymentSettings({ mob, C, setC, auth }) {
           })()}
         </div>
         
-        {/* ── DONOR FORM FIELDS CONFIGURATION (SHOW / HIDE & MANDATORY / OPTIONAL) ── */}
+        {/* ── DONOR FORM CONFIGURATION (BUILT-IN FIELDS OR ATTACH EVENT REGISTRATION FORM) ── */}
         <div style={{background:"#F8FAFC",border:"1.5px solid #CBD5E1",borderRadius:12,padding:16,marginBottom:18}}>
-          <div style={{fontSize:".88rem",fontWeight:700,color:"var(--dt)",marginBottom:4,display:"flex",alignItems:"center",gap:8}}>
-            <span>📋</span> Donor Form Fields (Keep / Hide &amp; Mandatory / Optional)
+          <div style={{fontSize:".88rem",fontWeight:700,color:"var(--dt)",marginBottom:8,display:"flex",alignItems:"center",gap:8}}>
+            <span>📋</span> Donor Form Configuration
           </div>
-          <p style={{fontSize:".75rem",color:"var(--mu)",marginTop:0,marginBottom:12}}>
-            Decide which fields appear on the public donation form and whether each field is mandatory. (Amount is always required.)
-          </p>
-          <div style={{overflowX:"auto"}}>
-            <table style={{width:"100%",borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",border:"1px solid #E2E8F0"}}>
-              <thead>
-                <tr style={{background:"#F1F5F9",borderBottom:"1px solid #E2E8F0",textAlign:"left",fontSize:".75rem",color:"var(--dt)"}}>
-                  <th style={{padding:"9px 12px"}}>Field Name</th>
-                  <th style={{padding:"9px 12px",textAlign:"center",width:120}}>Show on Form</th>
-                  <th style={{padding:"9px 12px",textAlign:"center",width:130}}>Mandatory (*)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(() => {
-                  const cfg = getDonateFieldCfg(draft.donate);
-                  const updateFieldFlag = (fieldKey, prop, val) => {
-                    const nextAll = getDonateFieldCfg(draft.donate);
-                    const cur = { ...nextAll[fieldKey], [prop]: val };
-                    if (prop === "visible" && !val) cur.required = false;
-                    nextAll[fieldKey] = cur;
-                    upd("donate.formFields", nextAll);
-                  };
-                  return Object.entries(cfg).map(([key, item]) => (
-                    <tr key={key} style={{borderBottom:"1px solid #F1F5F9",opacity:item.visible?1:0.55}}>
-                      <td style={{padding:"9px 12px",fontSize:".82rem",fontWeight:600,color:"var(--dt)"}}>{item.label}</td>
-                      <td style={{padding:"9px 12px",textAlign:"center"}}>
-                        <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:".78rem",fontWeight:600,color:item.visible?"#166534":"var(--mu)"}}>
-                          <input
-                            type="checkbox"
-                            checked={item.visible}
-                            onChange={e => updateFieldFlag(key, "visible", e.target.checked)}
-                          />
-                          {item.visible ? "Keep" : "Hidden"}
-                        </label>
-                      </td>
-                      <td style={{padding:"9px 12px",textAlign:"center"}}>
-                        <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:item.visible?"pointer":"not-allowed",fontSize:".78rem",fontWeight:600,color:item.required?"#C2410C":"var(--mu)"}}>
-                          <input
-                            type="checkbox"
-                            disabled={!item.visible}
-                            checked={item.visible && item.required}
-                            onChange={e => updateFieldFlag(key, "required", e.target.checked)}
-                          />
-                          {item.visible && item.required ? "Mandatory" : "Optional"}
-                        </label>
-                      </td>
+
+          <div className="cf" style={{marginBottom:14}}>
+            <label className="cl">Form Type</label>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {[
+                {id:"builtin", label:"📝 Built-in Donor Form"},
+                {id:"custom",  label:"🧩 Attach Form Builder / Event Registration Form"}
+              ].map(opt => {
+                const curSrc = draft.donate?.formSource || "builtin";
+                const active = curSrc === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => upd("donate.formSource", opt.id)}
+                    style={{
+                      padding:"8px 14px",
+                      borderRadius:8,
+                      border:`2px solid ${active ? "var(--sf)" : "var(--bd)"}`,
+                      background: active ? "#FFF4EC" : "white",
+                      color: active ? "var(--sf)" : "var(--dt)",
+                      fontWeight: active ? 700 : 600,
+                      fontSize:".8rem",
+                      cursor:"pointer",
+                      fontFamily:"inherit"
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {(draft.donate?.formSource || "builtin") === "custom" ? (
+            <div style={{background:"white",border:"1px solid #E2E8F0",borderRadius:10,padding:14}}>
+              <div className="cf" style={{marginBottom:10}}>
+                <label className="cl">Select Form (from Event Registration / Form Builder)</label>
+                <select
+                  className="ci"
+                  style={{marginBottom:0}}
+                  value={draft.donate?.customFormId || ""}
+                  onChange={e => upd("donate.customFormId", e.target.value)}
+                >
+                  <option value="">-- Choose a Custom Form --</option>
+                  {(draft.forms || C.forms || []).map(f => (
+                    <option key={f.id} value={f.id}>
+                      {f.name || f.id} ({(f.fields || []).length} fields)
+                    </option>
+                  ))}
+                </select>
+                <span style={{fontSize:".74rem",color:"var(--mu)",display:"block",marginTop:5}}>
+                  Visitors will fill out this attached form before seeing the UPI QR Scanner / Razorpay payment screen, and all submitted data will be stored in the <strong>Donations</strong> section.
+                </span>
+              </div>
+              {(() => {
+                const selForm = (draft.forms || C.forms || []).find(f => f.id === draft.donate?.customFormId);
+                if (!selForm) return null;
+                return (
+                  <div style={{marginTop:10,background:"#F8FAFC",border:"1px solid #E2E8F0",borderRadius:8,padding:"10px 12px"}}>
+                    <div style={{fontSize:".75rem",fontWeight:700,color:"var(--dt)",marginBottom:6}}>
+                      Attached Form Fields ({(selForm.fields || []).length}):
+                    </div>
+                    <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                      {(selForm.fields || []).map((fld, idx) => (
+                        <span key={idx} style={{fontSize:".72rem",padding:"3px 9px",borderRadius:12,background:"white",border:"1px solid #CBD5E1",color:"var(--dt)",fontWeight:600}}>
+                          {fld.label || fld.dataKey || `Field ${idx + 1}`}{fld.required ? <span style={{color:"#DC2626"}}> *</span> : ""}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <>
+              <p style={{fontSize:".75rem",color:"var(--mu)",marginTop:0,marginBottom:12}}>
+                Decide which fields appear on the public donation form and whether each field is mandatory. (Amount is always required.)
+              </p>
+              <div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",background:"white",borderRadius:8,overflow:"hidden",border:"1px solid #E2E8F0"}}>
+                  <thead>
+                    <tr style={{background:"#F1F5F9",borderBottom:"1px solid #E2E8F0",textAlign:"left",fontSize:".75rem",color:"var(--dt)"}}>
+                      <th style={{padding:"9px 12px"}}>Field Name</th>
+                      <th style={{padding:"9px 12px",textAlign:"center",width:120}}>Show on Form</th>
+                      <th style={{padding:"9px 12px",textAlign:"center",width:130}}>Mandatory (*)</th>
                     </tr>
-                  ));
-                })()}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const cfg = getDonateFieldCfg(draft.donate);
+                      const updateFieldFlag = (fieldKey, prop, val) => {
+                        const nextAll = getDonateFieldCfg(draft.donate);
+                        const cur = { ...nextAll[fieldKey], [prop]: val };
+                        if (prop === "visible" && !val) cur.required = false;
+                        nextAll[fieldKey] = cur;
+                        upd("donate.formFields", nextAll);
+                      };
+                      return Object.entries(cfg).map(([key, item]) => (
+                        <tr key={key} style={{borderBottom:"1px solid #F1F5F9",opacity:item.visible?1:0.55}}>
+                          <td style={{padding:"9px 12px",fontSize:".82rem",fontWeight:600,color:"var(--dt)"}}>{item.label}</td>
+                          <td style={{padding:"9px 12px",textAlign:"center"}}>
+                            <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:".78rem",fontWeight:600,color:item.visible?"#166534":"var(--mu)"}}>
+                              <input
+                                type="checkbox"
+                                checked={item.visible}
+                                onChange={e => updateFieldFlag(key, "visible", e.target.checked)}
+                              />
+                              {item.visible ? "Keep" : "Hidden"}
+                            </label>
+                          </td>
+                          <td style={{padding:"9px 12px",textAlign:"center"}}>
+                            <label style={{display:"inline-flex",alignItems:"center",gap:6,cursor:item.visible?"pointer":"not-allowed",fontSize:".78rem",fontWeight:600,color:item.required?"#C2410C":"var(--mu)"}}>
+                              <input
+                                type="checkbox"
+                                disabled={!item.visible}
+                                checked={item.visible && item.required}
+                                onChange={e => updateFieldFlag(key, "required", e.target.checked)}
+                              />
+                              {item.visible && item.required ? "Mandatory" : "Optional"}
+                            </label>
+                          </td>
+                        </tr>
+                      ));
+                    })()}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="cf">
