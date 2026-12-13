@@ -2019,8 +2019,14 @@ const fbSubmitContact = async (contactData, idToken, forceProvider = null) => {
     })
   }, forceProvider);
   if (!res.ok) {
-    const e = await res.json();
-    throw new Error(e?.error?.message || "Submission failed");
+    // Fallback to registrations collection (with isGlobalGuest: true) if contacts endpoint/rules reject POST
+    try {
+      await fbSubmitRegistration({ Status: "Approved", isGlobalGuest: true, ...contactData }, idToken, forceProvider);
+      return true;
+    } catch (fallbackErr) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e?.error?.message || e?.error || e?.message || fallbackErr?.message || `HTTP ${res.status} Submission failed`);
+    }
   }
   return true;
 };
@@ -7899,6 +7905,7 @@ export const generateCertificatePDF = async (certConfig, fieldsData, fallbackNam
             format: [targetW, targetH] 
           });
 
+          const mapObj = (customTpl ? (customTpl.map || customTpl.fieldMap) : isInvite ? certConfig?.inviteMap : certConfig?.certMap) || {};
           let safeTopMargin = (customTpl && customTpl.marginTop !== undefined && customTpl.marginTop !== "") ? parseInt(customTpl.marginTop) : 
                               (mapObj && mapObj._marginTop !== undefined && mapObj._marginTop !== "") ? parseInt(mapObj._marginTop) :
                               (certConfig && certConfig._marginTop !== undefined && certConfig._marginTop !== "") ? parseInt(certConfig._marginTop) : 160;
@@ -8318,6 +8325,201 @@ export const generateCertificatePDF = async (certConfig, fieldsData, fallbackNam
 
     loadImg(srcUrl, false);
   });
+};
+
+// Crisp PNG Image Generator for WhatsApp 1-Click Clipboard Paste (Ctrl+V)
+export const generatePassImageBlob = async (certConfig, fieldsData, fallbackName, type = 'invite', C = null) => {
+  let customTpl = null;
+  let actualType = type;
+  if (typeof type === 'object' && type !== null) {
+    customTpl = type.customTpl || type;
+    actualType = customTpl.id || 'custom';
+  } else if (actualType !== 'cert' && actualType !== 'invite') {
+    const allCustom = certConfig?.pdfTemplates || [];
+    customTpl = allCustom.find(t => t.id === actualType || t.name === actualType);
+  }
+
+  const isInvite = actualType === 'invite' || (customTpl && (customTpl.id === 'invite' || customTpl.targetSection === 'invites'));
+  let srcUrl = customTpl ? customTpl.bgUrl : isInvite ? certConfig?.inviteBgUrl : (certConfig?.certBgUrl || certConfig?.bgUrl);
+  if (!srcUrl) srcUrl = certConfig?.inviteBgUrl || certConfig?.certBgUrl || certConfig?.bgUrl || "";
+  if (srcUrl && typeof resolveMediaUrl === 'function') {
+    srcUrl = resolveMediaUrl(srcUrl, C || certConfig) || srcUrl;
+  }
+  if (srcUrl && srcUrl.startsWith('asset://')) {
+    const assetId = srcUrl.replace('asset://', '');
+    srcUrl = (typeof assetCache !== 'undefined' && assetCache[assetId]) || srcUrl;
+  }
+  if (!srcUrl) throw new Error("No background image configured for this document.");
+
+  const tryLoadSingleImg = (url) => new Promise((resolve, reject) => {
+    const img = new Image();
+    if (!url.startsWith('data:') && !url.startsWith('blob:')) {
+      img.crossOrigin = "Anonymous";
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Image load failed: " + url.slice(0, 60)));
+    img.src = url;
+  });
+
+  const loadImageEl = async (url) => {
+    // Data URLs or Blob URLs load immediately with zero CORS issues
+    if (url.startsWith('data:') || url.startsWith('blob:')) {
+      return await tryLoadSingleImg(url);
+    }
+
+    const candidates = [url];
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      candidates.push(`https://wsrv.nl/?url=${encodeURIComponent(url.replace(/^https?:\/\//, ''))}&output=png`);
+      candidates.push(`https://corsproxy.io/?${encodeURIComponent(url)}`);
+      candidates.push(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`);
+    }
+
+    let lastErr = null;
+    for (const candidate of candidates) {
+      try {
+        return await tryLoadSingleImg(candidate);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("Could not load pass background image.");
+  };
+
+  const img = await loadImageEl(srcUrl);
+  const targetOrientation = customTpl?.orientation || (isInvite ? (certConfig?.inviteOrientation || 'portrait') : (certConfig?.certOrientation || (img.width > img.height ? 'landscape' : 'portrait')));
+  const isLandscape = targetOrientation === 'landscape';
+  const targetW = isLandscape ? 842 : 595;
+  const targetH = isLandscape ? 595 : 842;
+  const scale = 2;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW * scale;
+  canvas.height = targetH * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, targetW, targetH);
+
+  // Draw background matching bgFit
+  const bgFit = customTpl?.bgFit || (isInvite ? certConfig?.inviteBgFit : certConfig?.certBgFit) || (targetOrientation === 'portrait' && (img.width / img.height > 1.5) ? 'letterhead' : 'full');
+  if (bgFit === 'letterhead') {
+    const renderH = targetW / (img.width / img.height);
+    ctx.drawImage(img, 0, 0, targetW, renderH);
+  } else if (bgFit === 'contain') {
+    const imgAspect = img.width / img.height;
+    const pageAspect = targetW / targetH;
+    let w = targetW, h = targetH, x = 0, y = 0;
+    if (imgAspect > pageAspect) {
+      h = targetW / imgAspect;
+      y = (targetH - h) / 2;
+    } else {
+      w = targetH * imgAspect;
+      x = (targetW - w) / 2;
+    }
+    ctx.drawImage(img, x, y, w, h);
+  } else {
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+  }
+
+  // Draw mapped variables
+  const baseFontSize = customTpl ? (customTpl.fontSize || (isLandscape ? 26 : 16)) : isInvite ? (certConfig?.inviteFontSize || 16) : (certConfig?.certFontSize || 26);
+  const baseFontColor = customTpl ? (customTpl.fontColor || "#000000") : isInvite ? (certConfig?.inviteFontColor || "#000000") : (certConfig?.certFontColor || "#000000");
+  const m = (customTpl ? (customTpl.map || customTpl.fieldMap) : isInvite ? certConfig?.inviteMap : certConfig?.certMap) || {};
+
+  const resolveFieldText = (key, pos) => {
+    let val = fieldsData?.[key] || "";
+    if (pos && (pos.isStatic || key.includes("Static_Text_"))) {
+      val = pos.text || "";
+    } else if (key.startsWith("[TEXT] ")) {
+      val = key.replace("[TEXT] ", "");
+    } else if (!val) {
+      const ck = key.replace(/[{}]/g, '').trim().toUpperCase();
+      if (['STUDENT_NAME','INVITEE_NAME','NAME','DONOR_NAME','FULL_NAME','CANDIDATE_NAME'].includes(ck)) {
+        val = fallbackName || fieldsData?.['Full Name'] || fieldsData?.['Student Name'] || fieldsData?.['Participant Name'] || fieldsData?.['Name'] || '';
+      } else if (['TXN_ID','PASS_ID','ENTRY_PASS_ID'].includes(ck)) {
+        val = fieldsData?.['Transaction ID'] || fieldsData?.transactionId || fieldsData?.id || '';
+      } else if (['VIBHAG','BRANCH'].includes(ck)) {
+        val = fieldsData?.['Vibhag New'] || fieldsData?.['Vibhag'] || fieldsData?.vibhag || '';
+      } else if (['STREAM','CLASS','COURSE','STANDARD'].includes(ck)) {
+        val = fieldsData?.['Stream / Class'] || fieldsData?.['Stream'] || fieldsData?.['Final Stream1'] || '';
+      } else if (['PERCENTAGE','MARKS','PERCENT'].includes(ck)) {
+        val = fieldsData?.['% Obtained'] || fieldsData?.percentage || '';
+      } else if (['DESIGNATION','ROLE'].includes(ck)) {
+        val = fieldsData?.['Designation'] || fieldsData?.designation || '';
+      } else if (['MOBILE','PHONE'].includes(ck)) {
+        val = fieldsData?.['Mobile Number'] || fieldsData?.mobile || fieldsData?.phone || '';
+      } else if (['ADDRESS','RESIDENTIAL_ADDRESS'].includes(ck)) {
+        val = fieldsData?.['Address'] || fieldsData?.address || '';
+      } else if (['EVENT_NAME','EVENT'].includes(ck)) {
+        val = certConfig?.title || fieldsData?.['Event Name'] || '';
+      } else if (['DATE','EVENT_DATE'].includes(ck)) {
+        val = fieldsData?.['Date'] || (certConfig?.date ? `${certConfig.date} ${certConfig.month || ''}`.trim() : '');
+      }
+    }
+    let text = String(val || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+    // Replace inline {PLACEHOLDERS} inside static text blocks
+    if (text.includes("{")) {
+      const cleanName = String(fallbackName || fieldsData?.['Full Name'] || fieldsData?.['Name'] || "").replace(/\|/g, " ").trim();
+      text = text
+        .replace(/\{STUDENT_NAME\}|\{INVITEE_NAME\}|\{FULL_NAME\}|\{NAME\}/gi, cleanName)
+        .replace(/\{TXN_ID\}|\{PASS_ID\}/gi, String(fieldsData?.['Transaction ID'] || fieldsData?.id || ""))
+        .replace(/\{VIBHAG\}/gi, String(fieldsData?.['Vibhag New'] || fieldsData?.['Vibhag'] || fieldsData?.vibhag || ""))
+        .replace(/\{STREAM\}/gi, String(fieldsData?.['Stream / Class'] || fieldsData?.['Stream'] || ""))
+        .replace(/\{PERCENTAGE\}/gi, String(fieldsData?.['% Obtained'] || fieldsData?.percentage || ""))
+        .replace(/\{EVENT_NAME\}/gi, String(certConfig?.title || ""))
+        .replace(/\{DESIGNATION\}/gi, String(fieldsData?.['Designation'] || fieldsData?.designation || ""));
+    }
+    return text;
+  };
+
+  const sortedEntries = Object.entries(m).sort(([, a], [, b]) => (parseFloat(a?.y) || 0) - (parseFloat(b?.y) || 0));
+  for (const [key, pos] of sortedEntries) {
+    if (key.startsWith('_') || !pos || pos.visible === false) continue;
+    const text = resolveFieldText(key, pos);
+    if (!text) continue;
+
+    const xPx = (parseFloat(pos.x) / 100) * targetW;
+    const yPx = (parseFloat(pos.y) / 100) * targetH;
+    const fSize = parseFloat(pos.fontSize) || parseFloat(baseFontSize) || 16;
+    const fColor = pos.color || pos.fontColor || baseFontColor || "#000000";
+    const isBold = pos.bold !== false && pos.fontWeight !== "normal";
+    const isItalic = Boolean(pos.italic);
+    const align = pos.align || (pos.isStatic ? "left" : "center");
+
+    ctx.font = `${isItalic ? "italic " : ""}${isBold ? "bold " : ""}${fSize}px "Segoe UI", Arial, sans-serif`;
+    ctx.fillStyle = fColor;
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+
+    const maxW = pos.maxWidth ? (parseFloat(pos.maxWidth) / 100) * targetW : (targetW - 40);
+    const paragraphs = text.split("\n");
+    let curY = yPx;
+    const lineH = fSize * 1.35;
+
+    for (const para of paragraphs) {
+      const words = para.split(" ");
+      let line = "";
+      for (let i = 0; i < words.length; i++) {
+        const testLine = line ? `${line} ${words[i]}` : words[i];
+        if (ctx.measureText(testLine).width > maxW && line) {
+          ctx.fillText(line, xPx, curY);
+          line = words[i];
+          curY += lineH;
+        } else {
+          line = testLine;
+        }
+      }
+      if (line) {
+        ctx.fillText(line, xPx, curY);
+        curY += lineH;
+      }
+    }
+  }
+
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(b => b ? resolve(b) : reject(new Error("Failed to generate PNG image.")), "image/png");
+  });
+  return { blob, dataUrl: canvas.toDataURL("image/png") };
 };
 
 // Global Receipt PDF Generator
@@ -25845,19 +26047,9 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                   </button>
                 </div>
                 {(() => {
-                  const awds = regs.filter(r => {
-                    const isCertRel = Boolean(r.certificateReleased && !r.certificateHold);
-                    const rEvName = (r.eventName || r.eventTitle || r["Event Name"] || r["Event"] || "").trim().toLowerCase();
-                    const ev = (C.events || []).find(e => {
-                      if (rEvName && e.title && e.title.trim().toLowerCase() === rEvName) return true;
-                      if (r.eventId && e.id === r.eventId) return true;
-                      return false;
-                    }) || {};
-                    const hasReleasedAwardDocs = (ev.pdfTemplates || []).some(tpl => tpl.targetSection === 'awards' && r.releasedDocs && r.releasedDocs[tpl.id] && (!r.heldDocs || !r.heldDocs[tpl.id]));
-                    
-                    if (!isCertRel && !hasReleasedAwardDocs) return false;
-                    return matchesSubTab(r, subTab);
-                  }).map(r => {
+                  const awardCards = [];
+                  regs.forEach(r => {
+                    if (!matchesSubTab(r, subTab)) return;
                     const rEvName = (r.eventName || r.eventTitle || r["Event Name"] || r["Event"] || "").trim().toLowerCase();
                     const ev = (C.events || []).find(e => {
                       if (rEvName && e.title && e.title.trim().toLowerCase() === rEvName) return true;
@@ -25865,45 +26057,74 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                       return false;
                     }) || { title: r.eventName || r.eventTitle || "Event" };
 
-                    return { reg: r, ev };
+                    const isBuiltInCertReleased = Boolean((r.certificateReleased === true || r.certificateReleased === "true") && !r.certificateHold);
+                    if (isBuiltInCertReleased) {
+                      awardCards.push({
+                        key: `${r.id || r['Transaction ID']}_cert`,
+                        reg: r,
+                        ev,
+                        docType: "cert",
+                        docName: "Certificate of Award",
+                        bgUrl: ev.certBgUrl || "",
+                        tpl: null
+                      });
+                    }
+
+                    const releasedAwardTpls = (ev.pdfTemplates || []).filter(tpl =>
+                      tpl.targetSection === 'awards' &&
+                      r.releasedDocs && r.releasedDocs[tpl.id] &&
+                      (!r.heldDocs || !r.heldDocs[tpl.id])
+                    );
+                    releasedAwardTpls.forEach(tpl => {
+                      awardCards.push({
+                        key: `${r.id || r['Transaction ID']}_${tpl.id}`,
+                        reg: r,
+                        ev,
+                        docType: "custom",
+                        docName: tpl.name || "Award Certificate",
+                        bgUrl: tpl.bgUrl || "",
+                        tpl
+                      });
+                    });
                   });
-                  
+
                   if (loading) return <div style={{textAlign:"center",padding:40,color:"var(--mu)"}}>Loading awards...</div>;
-                  if (awds.length === 0) return (
+                  if (awardCards.length === 0) return (
                     <div style={{background:"white",padding:"60px 20px",borderRadius:16,textAlign:"center",border:"1px solid var(--bd)",height:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
                       <div style={{fontSize:"3.5rem",marginBottom:16}}>🎓</div>
                       <div style={{fontWeight:700,color:"var(--dt)",fontSize:"1.3rem",marginBottom:8,fontFamily:"'Playfair Display',serif"}}>No Awards {subTab}</div>
                       <div style={{color:"var(--mu)",fontSize:".9rem",maxWidth:300}}>Certificates will appear here once your event registrations are approved and certificates are issued.</div>
                     </div>
                   );
-                  
+
                   return (
                     <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(auto-fill, minmax(280px, 1fr))",gap:16}}>
-                      {awds.map((a, i) => {
+                      {awardCards.map((card, i) => {
                         let extractedName = "";
-                        if (a.reg) {
-                          for (const key of Object.keys(a.reg)) {
+                        if (card.reg) {
+                          for (const key of Object.keys(card.reg)) {
                             const kLow = key.toLowerCase().trim();
                             if (kLow.includes("name") && !kLow.includes("event")) {
-                              extractedName = a.reg[key];
+                              extractedName = card.reg[key];
                               if (extractedName) break;
                             }
                           }
                         }
-                        const sName = extractedName || a.reg["Submitted By"] || globalProfile.name || "Student";
+                        const sName = String(extractedName || card.reg["Submitted By"] || globalProfile.name || "Student").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+                        const hasBg = Boolean(card.bgUrl);
                         return (
-                          <div key={i} style={{background:"white",borderRadius:12,border:"1px solid var(--bd)",overflow:"hidden",boxShadow:"0 4px 12px rgba(0,0,0,.04)",display:"flex",flexDirection:"column"}}>
-                            {a.ev.certBgUrl ? (
-                              <div style={{height:140,background:`url(${resolveMediaUrl(a.ev.certBgUrl, C)}) center/cover no-repeat`,position:"relative",borderBottom:"1px solid var(--bd)"}}>
-                                 <div style={{position:"absolute",inset:0,background:"linear-gradient(to top, rgba(0,0,0,0.6), transparent)"}} />
+                          <div key={card.key || i} style={{background:"white",borderRadius:12,border:"1px solid var(--bd)",overflow:"hidden",boxShadow:"0 4px 12px rgba(0,0,0,.04)",display:"flex",flexDirection:"column"}}>
+                            {hasBg ? (
+                              <div style={{height:150,background:`url(${resolveMediaUrl(card.bgUrl, C)}) center/cover no-repeat`,position:"relative",borderBottom:"1px solid var(--bd)"}}>
+                                 <div style={{position:"absolute",inset:0,background:"linear-gradient(to top, rgba(0,0,0,0.72), transparent)"}} />
                                  <div style={{position:"absolute",bottom:12,left:12,right:12,color:"white"}}>
-                                   <div style={{fontSize:".7rem",fontWeight:700,textTransform:"uppercase",letterSpacing:1,opacity:0.9}}>Certificate of Award</div>
-                                   <div style={{fontSize:"1rem",fontWeight:700,fontFamily:"'Playfair Display',serif",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{a.ev.title}</div>
+                                   <div style={{fontSize:".7rem",fontWeight:800,textTransform:"uppercase",letterSpacing:0.8,opacity:0.95}}>{card.docName}</div>
+                                   <div style={{fontSize:"1rem",fontWeight:700,fontFamily:"'Playfair Display',serif",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{card.ev.title}</div>
                                  </div>
                               </div>
                             ) : (
-                              <div style={{height:140,background:"#FEF0EF",position:"relative",borderBottom:"1px solid var(--bd)",display:"flex",alignItems:"center",justifyContent:"center",padding:20,textAlign:"center"}}>
-                                <div style={{color:"#C0392B",fontSize:".8rem",fontWeight:600}}>⚠️ Missing Background Image. Admin needs to configure the certificate template.</div>
+                              <div style={{height:150,background:"#FEF0EF",position:"relative",borderBottom:"1px solid var(--bd)",display:"flex",alignItems:"center",justifyContent:"center",padding:20,textAlign:"center"}}>
+                                <div style={{color:"#C0392B",fontSize:".8rem",fontWeight:600}}>⚠️ Missing Background Image for {card.docName}.</div>
                               </div>
                             )}
                             <div style={{padding:16,display:"flex",flexDirection:"column",gap:12,flex:1}}>
@@ -25911,110 +26132,66 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                                 <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:600,textTransform:"uppercase"}}>Awarded To</div>
                                 <div style={{fontSize:".95rem",fontWeight:700,color:"var(--dt)"}}>{sName}</div>
                               </div>
-                              <div style={{marginTop: 4}}>
+                              <div style={{marginTop: 2}}>
                                 <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:600,textTransform:"uppercase"}}>Transaction ID</div>
-                                <div style={{fontSize:".85rem",fontWeight:600,color:"var(--dt)",fontFamily:"monospace"}}>{a.reg['Transaction ID'] || a.reg.id || "N/A"}</div>
+                                <div style={{fontSize:".85rem",fontWeight:600,color:"var(--dt)",fontFamily:"monospace"}}>{card.reg['Transaction ID'] || card.reg.id || "N/A"}</div>
                               </div>
-                              <div style={{marginTop:"auto", display:"flex", flexDirection:"column", gap:8, width:"100%"}}>
-                                {a.reg.certificateReleased && (
-                                  <div style={{display:"flex", gap:8, width:"100%"}}>
-                                    <button 
-                                      disabled={!a.ev.certBgUrl}
-                                      onClick={async (e) => {
-                                        const btn = e.currentTarget;
-                                        const orig = btn.innerHTML;
-                                        btn.disabled = true;
-                                        btn.innerText = "...";
-                                        try {
-                                          const evtName = a.ev.title || "Event";
-                                          const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                          const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                          if (globalAuthToken && !isAdminPreview) {
-                                            const cleanData = { ...a.reg, certViewDate: new Date().toISOString() };
-                                            delete cleanData.id; delete cleanData._submittedAt;
-                                            await fbUpdateRegistration(a.reg.id, cleanData, globalAuthToken);
-                                          }
-                                          const url = await generateCertificatePDF(a.ev, fieldsData, sName, 'cert', 'url'); if(url) setPreviewFile({ url, type: 'pdf', title: `Certificate - ${sName}` });
-                                        } catch(err) {
-                                          alert(err.message);
-                                        }
-                                        btn.disabled = false;
-                                        btn.innerHTML = orig;
-                                      }} 
-                                      style={{flex:1, padding:"10px",borderRadius:8,background:(!a.ev.certBgUrl) ? "#ccc" : "#f5f5f5",color:(!a.ev.certBgUrl) ? "white" : "var(--dt)",border:"1px solid " + ((!a.ev.certBgUrl) ? "#ccc" : "var(--dt)"),fontWeight:600,cursor:(!a.ev.certBgUrl) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center"}}
-                                    >
-                                      👁 Preview
-                                    </button>
-                                    <button 
-                                      disabled={!a.ev.certBgUrl}
-                                      onClick={async (e) => {
-                                        const btn = e.currentTarget;
-                                        const orig = btn.innerHTML;
-                                        btn.disabled = true;
-                                        btn.innerText = "...";
-                                        try {
-                                          const evtName = a.ev.title || "Event";
-                                          const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                          const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                          if (globalAuthToken && !a.reg.certDownloadDate && !isAdminPreview) {
-                                            const cleanData = { ...a.reg, certDownloadDate: new Date().toISOString() };
-                                            delete cleanData.id; delete cleanData._submittedAt;
-                                            await fbUpdateRegistration(a.reg.id, cleanData, globalAuthToken);
-                                          }
-                                          await generateCertificatePDF(a.ev, fieldsData, sName, 'cert', 'download');
-                                        } catch(err) {
-                                          alert(err.message);
-                                        }
-                                        btn.disabled = false;
-                                        btn.innerHTML = orig;
-                                      }} 
-                                      style={{flex:1, padding:"10px",borderRadius:8,background:(!a.ev.certBgUrl) ? "#ccc" : "var(--dt)",color:"white",border:"none",fontWeight:600,cursor:(!a.ev.certBgUrl) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",boxShadow:"0 2px 6px rgba(0,0,0,0.15)"}}
-                                    >
-                                      ⬇ Download
-                                    </button>
-                                  </div>
-                                )}
-
-                                {/* Extra Award Documents targeting Education Awards */}
-                                {(a.ev.pdfTemplates || []).filter(tpl => tpl.targetSection === 'awards' && a.reg.releasedDocs && a.reg.releasedDocs[tpl.id] && (!a.reg.heldDocs || !a.reg.heldDocs[tpl.id])).map(tpl => (
-                                  <button
-                                    key={tpl.id}
-                                    disabled={!tpl.bgUrl}
-                                    onClick={async (e) => {
-                                      const btn = e.currentTarget;
-                                      const orig = btn.innerHTML;
-                                      btn.disabled = true;
-                                      btn.innerText = "...";
-                                      try {
-                                        const evtName = a.ev.title || "Event";
-                                        const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                        const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                        await generateCertificatePDF(a.ev, fieldsData, sName, tpl, 'download');
-                                      } catch(err) {
-                                        alert(err.message);
+                              <div style={{marginTop:"auto", display:"flex", gap:8, width:"100%"}}>
+                                <button
+                                  disabled={!hasBg}
+                                  onClick={async (e) => {
+                                    const btn = e.currentTarget;
+                                    const orig = btn.innerHTML;
+                                    btn.disabled = true;
+                                    btn.innerText = "...";
+                                    try {
+                                      const evtName = card.ev.title || "Event";
+                                      const evtDate = card.ev.date ? `${card.ev.date} ${card.ev.month}` : "2025";
+                                      const fieldsData = { "Event Name": evtName, "Date": evtDate, ...card.reg };
+                                      if (card.docType === "cert" && globalAuthToken && !isAdminPreview) {
+                                        const cleanData = { ...card.reg, certViewDate: new Date().toISOString() };
+                                        delete cleanData.id; delete cleanData._submittedAt;
+                                        await fbUpdateRegistration(card.reg.id, cleanData, globalAuthToken);
                                       }
-                                      btn.disabled = false;
-                                      btn.innerHTML = orig;
-                                    }}
-                                    style={{
-                                      width:"100%",
-                                      padding:"7px 10px",
-                                      borderRadius:6,
-                                      background: (!tpl.bgUrl) ? "#F1F5F9" : "#F0FDF4",
-                                      color: (!tpl.bgUrl) ? "#94A3B8" : "#15803D",
-                                      border: (!tpl.bgUrl) ? "1px solid #E2E8F0" : "1px solid #86EFAC",
-                                      fontSize:".75rem",
-                                      fontWeight:700,
-                                      cursor: (!tpl.bgUrl) ? "not-allowed" : "pointer",
-                                      display:"flex",
-                                      alignItems:"center",
-                                      justifyContent:"center",
-                                      gap:4
-                                    }}
-                                  >
-                                    <span>🎓</span> Download {tpl.name} (PDF)
-                                  </button>
-                                ))}
+                                      const url = await generateCertificatePDF(card.ev, fieldsData, sName, card.tpl || 'cert', 'url');
+                                      if (url) setPreviewFile({ url, type: 'pdf', title: `${card.docName} - ${sName}` });
+                                    } catch(err) {
+                                      alert(err.message);
+                                    }
+                                    btn.disabled = false;
+                                    btn.innerHTML = orig;
+                                  }}
+                                  style={{flex:1,padding:"10px",borderRadius:8,background:(!hasBg) ? "#ccc" : "#f5f5f5",color:(!hasBg) ? "white" : "var(--dt)",border:"1px solid " + ((!hasBg) ? "#ccc" : "var(--dt)"),fontWeight:700,fontSize:".84rem",cursor:(!hasBg) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",gap:4}}
+                                >
+                                  👁 Preview
+                                </button>
+                                <button
+                                  disabled={!hasBg}
+                                  onClick={async (e) => {
+                                    const btn = e.currentTarget;
+                                    const orig = btn.innerHTML;
+                                    btn.disabled = true;
+                                    btn.innerText = "...";
+                                    try {
+                                      const evtName = card.ev.title || "Event";
+                                      const evtDate = card.ev.date ? `${card.ev.date} ${card.ev.month}` : "2025";
+                                      const fieldsData = { "Event Name": evtName, "Date": evtDate, ...card.reg };
+                                      if (card.docType === "cert" && globalAuthToken && !card.reg.certDownloadDate && !isAdminPreview) {
+                                        const cleanData = { ...card.reg, certDownloadDate: new Date().toISOString() };
+                                        delete cleanData.id; delete cleanData._submittedAt;
+                                        await fbUpdateRegistration(card.reg.id, cleanData, globalAuthToken);
+                                      }
+                                      await generateCertificatePDF(card.ev, fieldsData, sName, card.tpl || 'cert', 'download');
+                                    } catch(err) {
+                                      alert(err.message);
+                                    }
+                                    btn.disabled = false;
+                                    btn.innerHTML = orig;
+                                  }}
+                                  style={{flex:1,padding:"10px",borderRadius:8,background:(!hasBg) ? "#ccc" : "var(--dt)",color:"white",border:"none",fontWeight:700,fontSize:".84rem",cursor:(!hasBg) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",gap:4,boxShadow:"0 2px 6px rgba(0,0,0,0.15)"}}
+                                >
+                                  ⬇ Download
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -26039,11 +26216,9 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                   </button>
                 </div>
                 {(() => {
-                  const invs = regs.filter(r => {
-                    const isReleased = r.inviteLetterReleased === true || r.inviteLetterReleased === "true" || r.inviteReleased === true || r.inviteReleased === "true";
-                    if (!isReleased || r.inviteLetterHold) return false;
-                    return matchesSubTab(r, subTab);
-                  }).map(r => {
+                  const inviteCards = [];
+                  regs.forEach(r => {
+                    if (!matchesSubTab(r, subTab)) return;
                     const rEvName = (r.eventName || r.eventTitle || r["Event Name"] || r["Event"] || "").trim().toLowerCase();
                     const ev = (C.events || []).find(e => {
                       if (rEvName && e.title && e.title.trim().toLowerCase() === rEvName) return true;
@@ -26051,45 +26226,74 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                       return false;
                     }) || { title: r.eventName || r.eventTitle || "Event" };
 
-                    return { reg: r, ev };
+                    const isBuiltInInvReleased = Boolean((r.inviteLetterReleased === true || r.inviteLetterReleased === "true" || r.inviteReleased === true || r.inviteReleased === "true") && !r.inviteLetterHold);
+                    if (isBuiltInInvReleased) {
+                      inviteCards.push({
+                        key: `${r.id || r['Transaction ID']}_invite`,
+                        reg: r,
+                        ev,
+                        docType: "invite",
+                        docName: "Official Invite Letter",
+                        bgUrl: ev.inviteBgUrl || "",
+                        tpl: null
+                      });
+                    }
+
+                    const releasedInviteTpls = (ev.pdfTemplates || []).filter(tpl =>
+                      tpl.targetSection !== 'awards' &&
+                      r.releasedDocs && r.releasedDocs[tpl.id] &&
+                      (!r.heldDocs || !r.heldDocs[tpl.id])
+                    );
+                    releasedInviteTpls.forEach(tpl => {
+                      inviteCards.push({
+                        key: `${r.id || r['Transaction ID']}_${tpl.id}`,
+                        reg: r,
+                        ev,
+                        docType: "custom",
+                        docName: tpl.name || "Special Pass",
+                        bgUrl: tpl.bgUrl || "",
+                        tpl
+                      });
+                    });
                   });
-                  
+
                   if (loading) return <div style={{textAlign:"center",padding:40,color:"var(--mu)"}}>Loading invites...</div>;
-                  if (invs.length === 0) return (
+                  if (inviteCards.length === 0) return (
                     <div style={{background:"white",padding:"60px 20px",borderRadius:16,textAlign:"center",border:"1px solid var(--bd)",height:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
                       <div style={{fontSize:"3.5rem",marginBottom:16}}>💌</div>
                       <div style={{fontWeight:700,color:"#D2691E",fontSize:"1.3rem",marginBottom:8,fontFamily:"'Playfair Display',serif"}}>No Invites {subTab}</div>
-                      <div style={{color:"var(--mu)",fontSize:".9rem",maxWidth:300}}>Special invite letters will appear here once your registrations are approved and letters are released.</div>
+                      <div style={{color:"var(--mu)",fontSize:".9rem",maxWidth:300}}>Special invite letters and passes will appear here once your registrations are approved and documents are released.</div>
                     </div>
                   );
-                  
+
                   return (
                     <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(auto-fill, minmax(280px, 1fr))",gap:16}}>
-                      {invs.map((a, i) => {
+                      {inviteCards.map((card, i) => {
                         let extractedName = "";
-                        if (a.reg) {
-                          for (const key of Object.keys(a.reg)) {
+                        if (card.reg) {
+                          for (const key of Object.keys(card.reg)) {
                             const kLow = key.toLowerCase().trim();
                             if (kLow.includes("name") && !kLow.includes("event")) {
-                              extractedName = a.reg[key];
+                              extractedName = card.reg[key];
                               if (extractedName) break;
                             }
                           }
                         }
-                        const sName = extractedName || a.reg["Participant Name"] || a.reg["Full Name"] || a.reg["Name"] || "Student";
+                        const sName = String(extractedName || card.reg["Participant Name"] || card.reg["Full Name"] || card.reg["Name"] || "Student").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+                        const hasBg = Boolean(card.bgUrl);
                         return (
-                          <div key={i} style={{background:"white",borderRadius:12,border:"1px solid var(--bd)",overflow:"hidden",display:"flex",flexDirection:"column",boxShadow:"0 4px 12px rgba(0,0,0,0.04)",transition:"transform 0.2s"}} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-4px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"}>
-                            {a.ev.inviteBgUrl ? (
-                              <div style={{height:140,backgroundImage:`url(${resolveMediaUrl(a.ev.inviteBgUrl, C)})`,backgroundSize:"cover",backgroundPosition:"center",position:"relative",borderBottom:"1px solid var(--bd)"}}>
-                                 <div style={{position:"absolute",inset:0,background:"linear-gradient(to top, rgba(0,0,0,0.8), transparent)"}}/>
+                          <div key={card.key || i} style={{background:"white",borderRadius:12,border:"1px solid var(--bd)",overflow:"hidden",display:"flex",flexDirection:"column",boxShadow:"0 4px 12px rgba(0,0,0,0.04)",transition:"transform 0.2s"}} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-4px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"}>
+                            {hasBg ? (
+                              <div style={{height:150,backgroundImage:`url(${resolveMediaUrl(card.bgUrl, C)})`,backgroundSize:"cover",backgroundPosition:"center",position:"relative",borderBottom:"1px solid var(--bd)"}}>
+                                 <div style={{position:"absolute",inset:0,background:"linear-gradient(to top, rgba(0,0,0,0.78), transparent)"}}/>
                                  <div style={{position:"absolute",bottom:12,left:16,right:16,color:"white"}}>
-                                   <div style={{fontSize:".7rem",opacity:.9,textTransform:"uppercase",letterSpacing:1,fontWeight:600,marginBottom:4}}>Invite Letter</div>
-                                   <div style={{fontSize:"1rem",fontWeight:700,fontFamily:"'Playfair Display',serif",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{a.ev.title}</div>
+                                   <div style={{fontSize:".7rem",opacity:.95,textTransform:"uppercase",letterSpacing:0.8,fontWeight:800,marginBottom:4}}>{card.docName}</div>
+                                   <div style={{fontSize:"1rem",fontWeight:700,fontFamily:"'Playfair Display',serif",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{card.ev.title}</div>
                                  </div>
                               </div>
                             ) : (
-                              <div style={{height:140,background:"#FDF5E6",position:"relative",borderBottom:"1px solid var(--bd)",display:"flex",alignItems:"center",justifyContent:"center",padding:20,textAlign:"center"}}>
-                                <div style={{color:"#8B4513",fontSize:".8rem",fontWeight:600}}>⚠️ Missing Background Image. Admin needs to configure the invite template.</div>
+                              <div style={{height:150,background:"#FDF5E6",position:"relative",borderBottom:"1px solid var(--bd)",display:"flex",alignItems:"center",justifyContent:"center",padding:20,textAlign:"center"}}>
+                                <div style={{color:"#8B4513",fontSize:".8rem",fontWeight:600}}>⚠️ Missing Background Image for {card.docName}.</div>
                               </div>
                             )}
                             <div style={{padding:16,display:"flex",flexDirection:"column",gap:12,flex:1}}>
@@ -26097,112 +26301,66 @@ function UserDashboard({ C, globalProfile: propGlobalProfile, globalAuthToken: p
                                 <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:600,textTransform:"uppercase"}}>Invited Participant</div>
                                 <div style={{fontSize:".95rem",fontWeight:700,color:"#D2691E"}}>{sName}</div>
                               </div>
-                              <div style={{marginTop: 4}}>
+                              <div style={{marginTop: 2}}>
                                 <div style={{fontSize:".7rem",color:"var(--mu)",fontWeight:600,textTransform:"uppercase"}}>Transaction ID</div>
-                                <div style={{fontSize:".85rem",fontWeight:600,color:"var(--dt)",fontFamily:"monospace"}}>{a.reg['Transaction ID'] || a.reg.id || "N/A"}</div>
+                                <div style={{fontSize:".85rem",fontWeight:600,color:"var(--dt)",fontFamily:"monospace"}}>{card.reg['Transaction ID'] || card.reg.id || "N/A"}</div>
                               </div>
-                              <div style={{marginTop:"auto", display:"flex", flexDirection:"column", gap:8, width:"100%"}}>
-                                <div style={{display:"flex", gap:8, width:"100%"}}>
-                                  <button 
-                                    disabled={!a.ev.inviteBgUrl}
-                                    onClick={async (e) => {
-                                      const btn = e.currentTarget;
-                                      const orig = btn.innerHTML;
-                                      btn.disabled = true;
-                                      btn.innerText = "...";
-                                      try {
-                                        const evtName = a.ev.title || "Event";
-                                        const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                        const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                        if (globalAuthToken && !isAdminPreview) {
-                                          const cleanData = { ...a.reg, inviteLetterViewed: true, inviteViewDate: new Date().toISOString() };
-                                          delete cleanData.id; delete cleanData._submittedAt;
-                                          await fbUpdateRegistration(a.reg.id, cleanData, globalAuthToken);
-                                        }
-                                        const url = await generateCertificatePDF(a.ev, fieldsData, sName, 'invite', 'url'); if(url) setPreviewFile({ url, type: 'pdf', title: `Invite Letter - ${sName}` });
-                                      } catch(err) {
-                                        alert(err.message);
+                              <div style={{marginTop:"auto", display:"flex", gap:8, width:"100%"}}>
+                                <button
+                                  disabled={!hasBg}
+                                  onClick={async (e) => {
+                                    const btn = e.currentTarget;
+                                    const orig = btn.innerHTML;
+                                    btn.disabled = true;
+                                    btn.innerText = "...";
+                                    try {
+                                      const evtName = card.ev.title || "Event";
+                                      const evtDate = card.ev.date ? `${card.ev.date} ${card.ev.month}` : "2025";
+                                      const fieldsData = { "Event Name": evtName, "Date": evtDate, ...card.reg };
+                                      if (card.docType === "invite" && globalAuthToken && !isAdminPreview) {
+                                        const cleanData = { ...card.reg, inviteLetterViewed: true, inviteViewDate: new Date().toISOString() };
+                                        delete cleanData.id; delete cleanData._submittedAt;
+                                        await fbUpdateRegistration(card.reg.id, cleanData, globalAuthToken);
                                       }
-                                      btn.disabled = false;
-                                      btn.innerHTML = orig;
-                                    }} 
-                                    style={{flex:1, padding:"10px",borderRadius:8,background:(!a.ev.inviteBgUrl) ? "#ccc" : "#f5f5f5",color:(!a.ev.inviteBgUrl) ? "white" : "#D2691E",border:"1px solid " + ((!a.ev.inviteBgUrl) ? "#ccc" : "#D2691E"),fontWeight:600,cursor:(!a.ev.inviteBgUrl) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center"}}
-                                  >
-                                    👁 Preview
-                                  </button>
-                                  <button 
-                                    disabled={!a.ev.inviteBgUrl}
-                                    onClick={async (e) => {
-                                      const btn = e.currentTarget;
-                                      const orig = btn.innerHTML;
-                                      btn.disabled = true;
-                                      btn.innerText = "...";
-                                      try {
-                                        const evtName = a.ev.title || "Event";
-                                        const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                        const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                        if (globalAuthToken && !a.reg.inviteLetterDownloaded && !isAdminPreview) {
-                                          const cleanData = { ...a.reg, inviteLetterDownloaded: true, inviteDownloadDate: new Date().toISOString() };
-                                          delete cleanData.id; delete cleanData._submittedAt;
-                                          await fbUpdateRegistration(a.reg.id, cleanData, globalAuthToken);
-                                        }
-                                        await generateCertificatePDF(a.ev, fieldsData, sName, 'invite', 'download');
-                                      } catch(err) {
-                                        alert(err.message);
+                                      const url = await generateCertificatePDF(card.ev, fieldsData, sName, card.tpl || 'invite', 'url');
+                                      if (url) setPreviewFile({ url, type: 'pdf', title: `${card.docName} - ${sName}` });
+                                    } catch(err) {
+                                      alert(err.message);
+                                    }
+                                    btn.disabled = false;
+                                    btn.innerHTML = orig;
+                                  }}
+                                  style={{flex:1,padding:"10px",borderRadius:8,background:(!hasBg) ? "#ccc" : "#f5f5f5",color:(!hasBg) ? "white" : "#D2691E",border:"1px solid " + ((!hasBg) ? "#ccc" : "#D2691E"),fontWeight:700,fontSize:".84rem",cursor:(!hasBg) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",gap:4}}
+                                >
+                                  👁 Preview
+                                </button>
+                                <button
+                                  disabled={!hasBg}
+                                  onClick={async (e) => {
+                                    const btn = e.currentTarget;
+                                    const orig = btn.innerHTML;
+                                    btn.disabled = true;
+                                    btn.innerText = "...";
+                                    try {
+                                      const evtName = card.ev.title || "Event";
+                                      const evtDate = card.ev.date ? `${card.ev.date} ${card.ev.month}` : "2025";
+                                      const fieldsData = { "Event Name": evtName, "Date": evtDate, ...card.reg };
+                                      if (card.docType === "invite" && globalAuthToken && !card.reg.inviteLetterDownloaded && !isAdminPreview) {
+                                        const cleanData = { ...card.reg, inviteLetterDownloaded: true, inviteDownloadDate: new Date().toISOString() };
+                                        delete cleanData.id; delete cleanData._submittedAt;
+                                        await fbUpdateRegistration(card.reg.id, cleanData, globalAuthToken);
                                       }
-                                      btn.disabled = false;
-                                      btn.innerHTML = orig;
-                                    }} 
-                                    style={{flex:1, padding:"10px",borderRadius:8,background:(!a.ev.inviteBgUrl) ? "#ccc" : "#D2691E",color:"white",border:"none",fontWeight:600,cursor:(!a.ev.inviteBgUrl) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",boxShadow:"0 2px 6px rgba(0,0,0,0.15)"}}
-                                  >
-                                    ⬇ Download
-                                  </button>
-                                </div>
-
-                                {/* Custom PDF Template Passes (e.g. Token Number, Food Coupon, Gate Pass) */}
-                                {(a.ev.pdfTemplates || []).filter(tpl => tpl.targetSection !== 'awards' && a.reg.releasedDocs && a.reg.releasedDocs[tpl.id] && (!a.reg.heldDocs || !a.reg.heldDocs[tpl.id])).length > 0 && (
-                                  <div style={{display:"flex",flexDirection:"column",gap:6,borderTop:"1px dashed #CBD5E1",paddingTop:8}}>
-                                    {(a.ev.pdfTemplates || []).filter(tpl => tpl.targetSection !== 'awards' && a.reg.releasedDocs && a.reg.releasedDocs[tpl.id] && (!a.reg.heldDocs || !a.reg.heldDocs[tpl.id])).map(tpl => (
-                                      <button
-                                        key={tpl.id}
-                                        disabled={!tpl.bgUrl}
-                                        onClick={async (e) => {
-                                          const btn = e.currentTarget;
-                                          const orig = btn.innerHTML;
-                                          btn.disabled = true;
-                                          btn.innerText = "...";
-                                          try {
-                                            const evtName = a.ev.title || "Event";
-                                            const evtDate = a.ev.date ? `${a.ev.date} ${a.ev.month}` : "2025";
-                                            const fieldsData = { "Event Name": evtName, "Date": evtDate, ...a.reg };
-                                            await generateCertificatePDF(a.ev, fieldsData, sName, tpl, 'download');
-                                          } catch(err) {
-                                            alert(err.message);
-                                          }
-                                          btn.disabled = false;
-                                          btn.innerHTML = orig;
-                                        }}
-                                        style={{
-                                          width:"100%",
-                                          padding:"7px 10px",
-                                          borderRadius:6,
-                                          background: (!tpl.bgUrl) ? "#F1F5F9" : "#F0FDF4",
-                                          color: (!tpl.bgUrl) ? "#94A3B8" : "#15803D",
-                                          border: (!tpl.bgUrl) ? "1px solid #E2E8F0" : "1px solid #86EFAC",
-                                          fontSize:".75rem",
-                                          fontWeight:700,
-                                          cursor: (!tpl.bgUrl) ? "not-allowed" : "pointer",
-                                          display:"flex",
-                                          alignItems:"center",
-                                          justifyContent:"center",
-                                          gap:4
-                                        }}
-                                      >
-                                        <span>🎟️</span> Download {tpl.name} (PDF)
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
+                                      await generateCertificatePDF(card.ev, fieldsData, sName, card.tpl || 'invite', 'download');
+                                    } catch(err) {
+                                      alert(err.message);
+                                    }
+                                    btn.disabled = false;
+                                    btn.innerHTML = orig;
+                                  }}
+                                  style={{flex:1,padding:"10px",borderRadius:8,background:(!hasBg) ? "#ccc" : "#D2691E",color:"white",border:"none",fontWeight:700,fontSize:".84rem",cursor:(!hasBg) ? "not-allowed" : "pointer",display:"flex",justifyContent:"center",alignItems:"center",gap:4,boxShadow:"0 2px 6px rgba(0,0,0,0.15)"}}
+                                >
+                                  ⬇ Download
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -39745,7 +39903,7 @@ export const buildWhatsAppStudentSummaryPlaceholders = (reg, event, allRegs = []
   return generateEventScopedStats(reg, event || 'education2026', allRegs);
 };
 
-function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, auth, onLogSent, onClose }) {
+function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, auth, onLogSent, onClose, preselectedTemplate = null, activeDocTpl = null, availableDocTemplates = [] }) {
   if (!event || recipients.length === 0) return null;
 
   const countApproved = recipients.filter(r => (r['Status'] || r.status) === "Approved").length;
@@ -39829,7 +39987,7 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     ...(event?.whatsAppTemplates || [])
   ];
 
-  const activeTemplate = allBroadcastTemplates.find(t => t.id === selectedTplId) || allBroadcastTemplates[0];
+  const activeTemplate = preselectedTemplate || allBroadcastTemplates.find(t => t.id === selectedTplId) || allBroadcastTemplates[0];
 
   // Derive active recipients strictly based on statusFilter
   const activeRecipients = recipients.filter(r => {
@@ -39851,6 +40009,71 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
   const [broadcastDone, setBroadcastDone] = useState(false);
   const [copiedBroadcastNumbers, setCopiedBroadcastNumbers] = useState(false);
   const [launchMode, setLaunchMode] = useState(() => localStorage.getItem("mmp_wa_launch_mode") || "web");
+  const [phoneOverrides, setPhoneOverrides] = useState({});
+  const modalDocOptions = useMemo(() => {
+    if (Array.isArray(availableDocTemplates) && availableDocTemplates.length > 0) return availableDocTemplates;
+    const list = [];
+    if (event?.inviteBgUrl) list.push({ id: 'invite', name: 'Official Invite Letter', icon: '💌', bgUrl: event.inviteBgUrl });
+    if (event?.certBgUrl) list.push({ id: 'cert', name: 'Certificate Pass', icon: '🎓', bgUrl: event.certBgUrl });
+    (event?.pdfTemplates || []).forEach(t => list.push({ id: t.id, name: t.name, icon: '🎟️', bgUrl: t.bgUrl, customTpl: t }));
+    return list;
+  }, [availableDocTemplates, event]);
+
+  const [selectedAttachDocId, setSelectedAttachDocId] = useState(() => activeDocTpl ? (activeDocTpl.id || 'invite') : 'none');
+  const effectiveAttachDoc = selectedAttachDocId === 'none'
+    ? null
+    : (modalDocOptions.find(d => d.id === selectedAttachDocId) || activeDocTpl || modalDocOptions[0] || null);
+  const hasPassImageAvailable = Boolean(effectiveAttachDoc?.bgUrl || (selectedAttachDocId === 'invite' && event?.inviteBgUrl) || (selectedAttachDocId === 'cert' && event?.certBgUrl));
+  const [autoCopyPassImage, setAutoCopyPassImage] = useState(() => Boolean(activeDocTpl && (activeDocTpl.bgUrl || event?.inviteBgUrl || event?.certBgUrl)));
+  const [copyImgStatus, setCopyImgStatus] = useState("");
+  const [copyingImage, setCopyingImage] = useState(false);
+  const [lastGeneratedImgUrl, setLastGeneratedImgUrl] = useState(null);
+
+  const copyPassImageToClipboard = async (r) => {
+    if (!r || !effectiveAttachDoc) return false;
+    setCopyingImage(true);
+    setCopyImgStatus(`⏳ Generating "${effectiveAttachDoc.name}" image...`);
+    try {
+      const rName = String(r['Full Name'] || r['Participant Name'] || r['Name'] || r['Submitted By'] || 'Member').replace(/\|/g, ' ').trim();
+      const evtName = event?.title || "Event";
+      const evtDate = event?.date ? `${event.date} ${event.month || ''}`.trim() : "2026";
+      const fieldsData = { "Event Name": evtName, "Date": evtDate, ...r };
+      const targetDoc = effectiveAttachDoc.customTpl || effectiveAttachDoc.id || 'invite';
+
+      if (navigator.clipboard && typeof ClipboardItem !== "undefined") {
+        // Pass a Promise directly into ClipboardItem synchronously inside the click handler
+        // so Chrome/Edge preserves the user-gesture clipboard write permission!
+        const blobPromise = generatePassImageBlob(event, fieldsData, rName, targetDoc, C).then(({ blob, dataUrl }) => {
+          setLastGeneratedImgUrl(dataUrl);
+          return blob;
+        });
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
+        setCopyImgStatus(`✅ "${effectiveAttachDoc.name}" image copied for ${rName}! Press Ctrl + V in WhatsApp.`);
+        return true;
+      } else {
+        const { dataUrl } = await generatePassImageBlob(event, fieldsData, rName, targetDoc, C);
+        setLastGeneratedImgUrl(dataUrl);
+        setCopyImgStatus(`⚠️ Clipboard image copy not supported in this browser — click "Save PNG" below.`);
+        return false;
+      }
+    } catch (err) {
+      console.error("Image copy error:", err);
+      setCopyImgStatus(`⚠️ Could not auto-copy image: ${err.message}`);
+      return false;
+    } finally {
+      setCopyingImage(false);
+    }
+  };
+
+  const getRecipientKey = (r, idx) => String(r?.id || r?.['Transaction ID'] || idx);
+  const getRawPhone = (r) => String(r?.['Mobile Number'] || r?.submitterMob || r?.['Alternate Mobile Number'] || r?.phone || r?.mobile || '').replace(/\D/g, '').slice(-10);
+  const getEffectivePhone = (r, idx) => {
+    const k = getRecipientKey(r, idx);
+    if (phoneOverrides[k] !== undefined) {
+      return String(phoneOverrides[k]).replace(/\D/g, '').slice(-10);
+    }
+    return getRawPhone(r);
+  };
 
   // When user changes status filter bucket directly
   const handleStatusFilterChange = (newStatus) => {
@@ -39896,7 +40119,9 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     const rStatus = r['Status'] || r.status || 'Pending';
 
     let rawTemplateText = "";
-    if (selectedTplId === "auto_status_match") {
+    if (preselectedTemplate && preselectedTemplate.text !== undefined) {
+      rawTemplateText = preselectedTemplate.text;
+    } else if (selectedTplId === "auto_status_match") {
       if (rStatus === "Approved") rawTemplateText = defaultApprovedTpl;
       else if (rStatus === "Needs Info") rawTemplateText = defaultNeedsInfoTpl;
       else if (rStatus === "Disapproved") rawTemplateText = defaultDisapprovedTpl;
@@ -39910,6 +40135,8 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     const certUrl = `${baseUrl}/?cert=${encodeURIComponent(rTxn || "")}`;
     const inviteUrl = `${baseUrl}/?invite=${encodeURIComponent(rTxn || "")}`;
     const defaultUrl = (selectedTplId === "tpl_cert_notice" || activeTemplate?.name?.toLowerCase().includes("certificate")) ? certUrl : inviteUrl;
+    const docUrl = r?.customDocId ? `${baseUrl}/?invite=${encodeURIComponent(rTxn || "")}&doc=${encodeURIComponent(r.customDocId)}` : defaultUrl;
+    const reg = r || {};
     const portalName = C.trust?.name || "Community Portal";
     const evTitle = event?.title || r.eventName || r.eventTitle || r.eventId || "Event";
     const evDate = event?.date ? `${event.date} ${event.month || ''}`.trim() : (r.Date || r.eventDate || "2026");
@@ -39918,6 +40145,12 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     const rDesignation = String(r['Designation'] || r.designation || r['Designation / Role'] || r['Post'] || r.role || r['Designation (e.g. Trustee / Member)'] || '').trim();
     const contactNameVal = rContactName || rParticipantName || "Member";
     const participantNameVal = rParticipantName || "Participant";
+
+    const _nowObj = new Date();
+    const _pad = (n) => String(n).padStart(2, '0');
+    const curDate = `${_pad(_nowObj.getDate())}-${_pad(_nowObj.getMonth() + 1)}-${_nowObj.getFullYear()}`;
+    const curTime = _nowObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const curDateTime = `${curDate}, ${curTime}`;
 
     let processed = rawTemplateText
       .replace(/\{PORTAL_NAME\}/g, portalName)
@@ -40159,18 +40392,22 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
   };
 
   // Execute Send to a specific index and advance
-  const executeSendItem = (idx) => {
+  const executeSendItem = async (idx) => {
     if (idx >= activeRecipients.length) {
       setBroadcastDone(true);
       return;
     }
 
     const r = activeRecipients[idx];
-    const phone = String(r?.['Mobile Number'] || r?.submitterMob || r?.['Alternate Mobile Number'] || r?.phone || '').replace(/\D/g, '').slice(-10);
+    const phone = getEffectivePhone(r, idx);
     const msg = formatMessageForReg(r);
 
     if (phone && phone.length === 10) {
-      try { navigator.clipboard.writeText(msg); } catch(e){}
+      if (autoCopyPassImage && hasPassImageAvailable) {
+        await copyPassImageToClipboard(r);
+      } else {
+        try { navigator.clipboard.writeText(msg); } catch(e){}
+      }
 
       const msgType = selectedTplId === "auto_status_match" 
         ? `${r['Status'] || r.status || 'Pending'} Notice` 
@@ -40199,9 +40436,11 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     }
   };
 
-  // Keyboard shortcut: Press Enter to send next item immediately
+  // Keyboard shortcut: Press Enter to send next item immediately (paused while typing in an input)
   useEffect(() => {
     const handleKeyDown = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Enter" && !broadcastDone && !broadcasting) {
         e.preventDefault();
         executeSendItem(currentIndex);
@@ -40209,12 +40448,16 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentIndex, broadcastDone, broadcasting, activeRecipients, selectedTplId]);
+  }, [currentIndex, broadcastDone, broadcasting, activeRecipients, selectedTplId, phoneOverrides]);
 
   // Current active recipient details
   const currentReg = activeRecipients[Math.min(currentIndex, Math.max(0, activeRecipients.length - 1))] || activeRecipients[0];
   const currentName = String(currentReg?.['Full Name'] || currentReg?.['Submitted By'] || currentReg?.['Participant Name'] || currentReg?.name || 'Applicant').replace(/\|/g, ' ').trim();
   const currentStatus = currentReg?.['Status'] || currentReg?.status || 'Pending';
+  const currentRecKey = getRecipientKey(currentReg, currentIndex);
+  const currentDefaultPhone = getRawPhone(currentReg);
+  const currentEditablePhone = phoneOverrides[currentRecKey] !== undefined ? phoneOverrides[currentRecKey] : currentDefaultPhone;
+  const isPhoneEdited = phoneOverrides[currentRecKey] !== undefined && phoneOverrides[currentRecKey] !== currentDefaultPhone;
 
   // Copy phone numbers for WhatsApp Broadcast List
   const handleCopyBroadcastList = () => {
@@ -40375,40 +40618,55 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
             </div>
           </div>
 
-          {/* STEP 2: TEMPLATE SELECTION */}
-          <div style={{background:"#F0FDF4",border:"1.5px solid #86EFAC",borderRadius:10,padding:"14px 16px"}}>
-            <div style={{fontSize:".8rem",fontWeight:800,color:"#15803D",marginBottom:6}}>
-              CHOOSE MESSAGE TEMPLATE:
-            </div>
-            <select
-              value={selectedTplId}
-              onChange={e => handleTemplateDropdownChange(e.target.value)}
-              disabled={broadcasting}
-              style={{
-                width: "100%",
-                padding: "9px 12px",
-                borderRadius: 8,
-                border: "1.5px solid #15803D",
-                fontSize: ".88rem",
-                fontWeight: 700,
-                color: "#14532D",
-                background: "white",
-                cursor: "pointer"
-              }}
-            >
-              {allBroadcastTemplates.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-
-            {statusFilter === "Needs Info" && (
-              <div style={{fontSize:".76rem",color:"#92400E",background:"#FEF3C7",padding:"8px 12px",borderRadius:6,marginTop:8,fontWeight:600,lineHeight:1.4}}>
-                ⚠️ <strong>Broadcasting to {countNeedsInfo} students with Needs Info / Pending queries.</strong> Each student will receive their personal correction remarks ({'{REMARKS}'}).
+          {/* STEP 2: TEMPLATE SELECTION (Hidden when already selected in WhatsApp Message tab) */}
+          {preselectedTemplate ? (
+            <div style={{background:"#F0FDF4",border:"1.5px solid #86EFAC",borderRadius:10,padding:"10px 14px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <span style={{fontSize:"1.05rem"}}>💬</span>
+                <div>
+                  <div style={{fontSize:".7rem",fontWeight:800,color:"#15803D",textTransform:"uppercase",letterSpacing:"0.4px"}}>Selected Message</div>
+                  <div style={{fontSize:".9rem",fontWeight:800,color:"#14532D"}}>{preselectedTemplate.name || "Custom Message"}</div>
+                </div>
               </div>
-            )}
-          </div>
+              <span style={{fontSize:".74rem",color:"#15803D",background:"#DCFCE7",padding:"3px 9px",borderRadius:999,fontWeight:700}}>
+                ✓ Ready to send
+              </span>
+            </div>
+          ) : (
+            <div style={{background:"#F0FDF4",border:"1.5px solid #86EFAC",borderRadius:10,padding:"14px 16px"}}>
+              <div style={{fontSize:".8rem",fontWeight:800,color:"#15803D",marginBottom:6}}>
+                CHOOSE MESSAGE TEMPLATE:
+              </div>
+              <select
+                value={selectedTplId}
+                onChange={e => handleTemplateDropdownChange(e.target.value)}
+                disabled={broadcasting}
+                style={{
+                  width: "100%",
+                  padding: "9px 12px",
+                  borderRadius: 8,
+                  border: "1.5px solid #15803D",
+                  fontSize: ".88rem",
+                  fontWeight: 700,
+                  color: "#14532D",
+                  background: "white",
+                  cursor: "pointer"
+                }}
+              >
+                {allBroadcastTemplates.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+
+              {statusFilter === "Needs Info" && (
+                <div style={{fontSize:".76rem",color:"#92400E",background:"#FEF3C7",padding:"8px 12px",borderRadius:6,marginTop:8,fontWeight:600,lineHeight:1.4}}>
+                  ⚠️ <strong>Broadcasting to {countNeedsInfo} students with Needs Info / Pending queries.</strong> Each student will receive their personal correction remarks ({'{REMARKS}'}).
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Broadcast Strategy Options */}
           {isApiEnabled ? (
@@ -40452,6 +40710,113 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
                     </button>
                   </div>
                 </div>
+
+                {!broadcastDone && activeRecipients.length > 0 && (
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",background:"white",border:"1.5px solid #BBF7D0",borderRadius:8,padding:"8px 12px",marginTop:10}}>
+                    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <span style={{fontSize:".78rem",fontWeight:800,color:"#166534"}}>📱 Mobile for {currentName}:</span>
+                      <div style={{display:"inline-flex",alignItems:"center",border:isPhoneEdited?"1.5px solid #F59E0B":"1.5px solid #CBD5E1",borderRadius:7,overflow:"hidden",background:isPhoneEdited?"#FFFBEB":"white"}}>
+                        <span style={{padding:"5px 8px",background:"#F1F5F9",color:"#475569",fontSize:".8rem",fontWeight:800,borderRight:"1px solid #CBD5E1"}}>+91</span>
+                        <input
+                          type="tel"
+                          value={currentEditablePhone}
+                          onChange={e => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                            setPhoneOverrides(prev => ({ ...prev, [currentRecKey]: digits }));
+                          }}
+                          placeholder="10-digit mobile"
+                          maxLength={10}
+                          style={{padding:"5px 9px",border:"none",outline:"none",fontSize:".85rem",fontWeight:800,color:"#0F172A",width:120,background:"transparent",fontFamily:"monospace"}}
+                          title="Edit mobile number if you want to send this message to a different number"
+                        />
+                      </div>
+                      {isPhoneEdited && (
+                        <button
+                          type="button"
+                          onClick={() => setPhoneOverrides(prev => {
+                            const next = { ...prev };
+                            delete next[currentRecKey];
+                            return next;
+                          })}
+                          style={{padding:"4px 8px",borderRadius:6,border:"1px solid #FCD34D",background:"#FEF3C7",color:"#92400E",fontSize:".72rem",fontWeight:700,cursor:"pointer"}}
+                          title="Restore original registered mobile number"
+                        >
+                          ↺ Reset ({currentDefaultPhone || "none"})
+                        </button>
+                      )}
+                    </div>
+                    <span style={{fontSize:".72rem",color:currentEditablePhone.length===10?"#64748B":"#DC2626",fontWeight:600}}>
+                      {currentEditablePhone.length === 10 ? "✏️ Edit number anytime before sending" : "⚠️ Enter 10-digit mobile number"}
+                    </span>
+                  </div>
+                )}
+
+                {!broadcastDone && activeRecipients.length > 0 && modalDocOptions.length > 0 && (
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:8,padding:"8px 12px",marginTop:8}}>
+                    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <label style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:".78rem",fontWeight:800,color:"#1E40AF"}}>
+                        <input
+                          type="checkbox"
+                          checked={autoCopyPassImage && selectedAttachDocId !== 'none'}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setAutoCopyPassImage(checked);
+                            if (checked && selectedAttachDocId === 'none' && modalDocOptions[0]) {
+                              setSelectedAttachDocId(modalDocOptions[0].id);
+                            }
+                            if (!checked) setCopyImgStatus("");
+                          }}
+                          style={{width:15,height:15,accentColor:"#1D4ED8",cursor:"pointer"}}
+                        />
+                        <span>🖼️ Auto-Copy Image (Ctrl+V):</span>
+                      </label>
+                      <select
+                        value={selectedAttachDocId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSelectedAttachDocId(val);
+                          setAutoCopyPassImage(val !== 'none');
+                          setCopyImgStatus("");
+                          setLastGeneratedImgUrl(null);
+                        }}
+                        style={{padding:"4px 8px",borderRadius:6,border:"1px solid #93C5FD",background:"white",color:"#1E3A8A",fontSize:".76rem",fontWeight:700,cursor:"pointer"}}
+                      >
+                        <option value="none">🚫 None (Text Only)</option>
+                        {modalDocOptions.map(d => (
+                          <option key={d.id} value={d.id}>
+                            {d.icon || "📄"} {d.name} {d.bgUrl ? "✓" : "(Needs Image)"}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={{display:"flex",alignItems:"center",gap:6}}>
+                      {effectiveAttachDoc && hasPassImageAvailable && (
+                        <button
+                          type="button"
+                          disabled={copyingImage}
+                          onClick={() => copyPassImageToClipboard(currentReg)}
+                          style={{padding:"4px 10px",borderRadius:6,border:"1px solid #93C5FD",background:"white",color:"#1D4ED8",fontSize:".74rem",fontWeight:800,cursor:copyingImage?"wait":"pointer"}}
+                        >
+                          {copyingImage ? "⏳ Copying..." : "📋 Copy Image"}
+                        </button>
+                      )}
+                      {lastGeneratedImgUrl && (
+                        <a
+                          href={lastGeneratedImgUrl}
+                          download={`${(effectiveAttachDoc?.name || "Invitation").replace(/[^a-zA-Z0-9]/g, "_")}_${currentName.replace(/\s+/g, "_")}.png`}
+                          style={{padding:"4px 10px",borderRadius:6,border:"1px solid #86EFAC",background:"#F0FDF4",color:"#15803D",fontSize:".74rem",fontWeight:800,textDecoration:"none"}}
+                        >
+                          ⬇ Save PNG
+                        </a>
+                      )}
+                    </div>
+                    {copyImgStatus && (
+                      <div style={{width:"100%",fontSize:".76rem",fontWeight:700,color:copyImgStatus.startsWith("✅")?"#15803D":"#B45309",marginTop:2}}>
+                        {copyImgStatus}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginTop:10}}>
                   <button
@@ -47546,6 +47911,7 @@ function AdminRegistrations({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   const [whatsAppModalReg, setWhatsAppModalReg] = useState(null);
   const [showBulkWhatsAppModal, setShowBulkWhatsAppModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [openActionRowId, setOpenActionRowId] = useState(null);
   const [statusPillFilter, setStatusPillFilter] = useState(null);
   const [openPillFilter, setOpenPillFilter] = useState(null);
   const [duplicatePillFilter, setDuplicatePillFilter] = useState(null); // null | 'duplicate' | 'unique'
@@ -50404,6 +50770,7 @@ function DashboardProfile({ globalProfile, globalAuthToken, mob, isAdminPreview 
 
 function BulkSelectionModal({ isOpen, onClose, title, items = [], actionLabel = "Download", onConfirm, isProcessing, progress = 0, isEnvelopeMode = false, activeDocId = 'invite' }) {
   const [selectedIds, setSelectedIds] = useState([]);
+  const [openActionRowId, setOpenActionRowId] = useState(null);
   const [filterQuery, setFilterQuery] = useState("");
 
   const isItemEnvPrinted = (r) => {
@@ -51568,6 +51935,7 @@ function AdminCertificates({ mob, C, setC, auth }) {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [showSelectModal, setShowSelectModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [openActionRowId, setOpenActionRowId] = useState(null);
   const [certOpenPillFilter, setCertOpenPillFilter] = useState(null);
   const [certReleasePillFilter, setCertReleasePillFilter] = useState(null);
   const [selectedWhatsAppReg, setSelectedWhatsAppReg] = useState(null);
@@ -51691,6 +52059,69 @@ function AdminCertificates({ mob, C, setC, auth }) {
       alert(`Error after releasing ${successCount} certificates: ` + e.message);
     }
     setReleasingAll(false);
+  };
+
+  const handleBulkReleaseSelected = async (shouldRelease = true) => {
+    const docId = currentDocTpl?.id || 'invite';
+    const docName = currentDocTpl?.name || 'document';
+    const selectedList = filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID']));
+    if (selectedList.length === 0) return;
+
+    const targets = selectedList.filter(r => {
+      const st = getDocReleaseStatus(r, docId);
+      return shouldRelease ? !st.isReleased : st.isReleased;
+    });
+
+    if (targets.length === 0) {
+      alert(shouldRelease
+        ? `All ${selectedList.length} selected ${docName}(s) are already released!`
+        : `None of the ${selectedList.length} selected ${docName}(s) are currently released.`);
+      return;
+    }
+
+    const actionWord = shouldRelease ? "Release" : "Revoke";
+    if (!window.confirm(`${actionWord} "${docName}" for ${targets.length} selected recipient(s)?`)) return;
+
+    setReleasingAll(true);
+    let successCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i += 8) {
+        const chunk = targets.slice(i, i + 8);
+        await Promise.all(chunk.map(async (r) => {
+          const updatedR = { ...r };
+          if (docId === 'cert') {
+            updatedR.certificateReleased = shouldRelease;
+            if (shouldRelease) updatedR.certificateHold = false;
+          } else if (docId === 'invite') {
+            updatedR.inviteLetterReleased = shouldRelease;
+            if (shouldRelease) updatedR.inviteLetterHold = false;
+          } else {
+            const currentReleased = { ...(r.releasedDocs || {}) };
+            currentReleased[docId] = shouldRelease;
+            updatedR.releasedDocs = currentReleased;
+            if (shouldRelease && r.heldDocs && r.heldDocs[docId]) {
+              const currentHeld = { ...(r.heldDocs || {}) };
+              currentHeld[docId] = false;
+              updatedR.heldDocs = currentHeld;
+            }
+          }
+          const cleanPayload = { ...updatedR };
+          delete cleanPayload.id;
+          delete cleanPayload._submittedAt;
+          delete cleanPayload._collection;
+          if (r.id) {
+            await fbUpdateRegistration(r.id, cleanPayload, auth?.idToken);
+          }
+          setRegs(prev => prev.map(x => x.id === r.id ? { ...x, ...updatedR } : x));
+          successCount++;
+        }));
+      }
+      alert(`✅ Successfully ${shouldRelease ? "released" : "revoked"} "${docName}" for ${successCount} recipient(s)!`);
+    } catch (e) {
+      alert(`Error after updating ${successCount} recipient(s): ` + e.message);
+    } finally {
+      setReleasingAll(false);
+    }
   };
 
   const handlePreview = async (r, ev) => {
@@ -52786,6 +53217,12 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEventId, setSelectedEventId] = useState(null);
   const [activeDocType, setActiveDocType] = useState("invite");
+  const [workspaceTab, setWorkspaceTab] = useState("recipients"); // "recipients" | "design" | "whatsapp" | "dashboard"
+  const [showAddRecipientsModal, setShowAddRecipientsModal] = useState(false);
+  const [inlineWaTplId, setInlineWaTplId] = useState("");
+  const [inlineWaDraft, setInlineWaDraft] = useState("");
+  const [waAttachDocId, setWaAttachDocId] = useState("active"); // "active" | "none" | docTpl.id
+  const [savingInlineWa, setSavingInlineWa] = useState(false);
   const [configModal, setConfigModal] = useState(null);
   const [showTemplatesManagerModal, setShowTemplatesManagerModal] = useState(false);
   const [tplModalMode, setTplModalMode] = useState("whatsapp");
@@ -52804,6 +53241,12 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   const [customBulkGroupInput, setCustomBulkGroupInput] = useState("");
   const [directoryGroupFilter, setDirectoryGroupFilter] = useState("All");
   const [directorySearch, setDirectorySearch] = useState("");
+  const [directorySortBy, setDirectorySortBy] = useState("name_asc"); // "name_asc" | "name_desc" | "vibhag_asc" | "desig_asc" | "complete_first" | "missing_first"
+  const [directoryInfoFilter, setDirectoryInfoFilter] = useState("all"); // "all" | "complete" | "missing"
+  const [showDirectoryFormPanel, setShowDirectoryFormPanel] = useState(false);
+  const [inlineEditGuestId, setInlineEditGuestId] = useState(null);
+  const [inlineEditDraft, setInlineEditDraft] = useState({ fullName: "", mobile: "", designation: "", vibhag: "" });
+  const [savingInlineGuest, setSavingInlineGuest] = useState(false);
   const [expandedCardGroups, setExpandedCardGroups] = useState({});
   const [showImportContactGroupModal, setShowImportContactGroupModal] = useState(false);
   const [showImportEventRegsModal, setShowImportEventRegsModal] = useState(false);
@@ -52838,6 +53281,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   const [showWorkspaceTplModal, setShowWorkspaceTplModal] = useState(false);
   const [showBulkWhatsAppModal, setShowBulkWhatsAppModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [openActionRowId, setOpenActionRowId] = useState(null);
   const [historyModalReg, setHistoryModalReg] = useState(null);
   const [inviteOpenPillFilter, setInviteOpenPillFilter] = useState(null);
   const [inviteReleasePillFilter, setInviteReleasePillFilter] = useState(null);
@@ -52940,7 +53384,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
     (contactsList || []).forEach(r => {
       if (r) {
         const key = getPersonKey(r);
-        map.set(key, { ...r, isGlobalGuest: true });
+        map.set(key, { ...r, _collection: 'contacts', isGlobalGuest: true });
       }
     });
 
@@ -53070,6 +53514,139 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   ];
   const currentDocTpl = availableDocTemplates.find(d => d.id === activeDocType) || availableDocTemplates[0];
   const currentDocName = currentDocTpl?.name || "this sub-workspace";
+  const selectedWaAttachDoc = waAttachDocId === "none"
+    ? null
+    : waAttachDocId === "active"
+      ? currentDocTpl
+      : (availableDocTemplates.find(d => d.id === waAttachDocId) || currentDocTpl);
+
+  const workspaceWaTemplates = useMemo(() => {
+    const orgName = C?.trust?.name || "Community Portal";
+    const orgUpper = orgName.toUpperCase();
+    const evName = activeEvent?.title || "Official Event";
+
+    const existing = activeEvent?.whatsAppTemplates || activeEvent?.whatsappTemplates;
+    const wsList = ((Array.isArray(existing) && existing.length > 0) ? existing : [
+      {
+        id: "tpl_student_pass",
+        name: "Official Invitation & Entry Pass",
+        isDefault: true,
+        text: C?.whatsAppTplInvite || `🏛️ *${orgUpper}*\n🏆 *${evName} - Invitation*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nWe are pleased to invite you and your family.\n\n📋 *Pass Details:*\n• *Pass ID:* {TXN_ID}\n• *Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n\n👉 *View & Download Official PDF Pass:*\n{INVITE_PDF_LINK}\n\n📞 Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "tpl_vip_guest",
+        name: "VIP / Special Dignitary Invitation",
+        isDefault: false,
+        text: `🏛️ *${orgUpper}*\n🌟 *Special Guest Invitation*\n═══════════════════════\nRespected *{STUDENT_NAME}* Ji,\n\nWe cordially invite you as our *Special Guest* to *${evName}*.\n\n👉 *Official Digital Invitation Pass:*\n{INVITE_PDF_LINK}\n\n📞 Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "tpl_event_reminder",
+        name: "Event Reminder Notice",
+        isDefault: false,
+        text: `🏛️ *${orgUpper}*\n⏰ *Gentle Reminder: ${evName}*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\n• *Pass ID:* {TXN_ID}\n• *Vibhag:* {VIBHAG}\n\n👉 *Open Your Digital Pass:*\n{INVITE_PDF_LINK}`
+      }
+    ]).map(t => ({ ...t, source: "workspace" }));
+
+    // All Global Templates configured in WhatsApp Admin section
+    const globalAdminTemplates = [
+      {
+        id: "wa_admin_pending",
+        configKey: "whatsAppTplPending",
+        source: "global",
+        name: "⏳ 1. Under Verification Message Template",
+        text: C?.whatsAppTplPending || `🏛️ *${orgUpper}*\n🏆 *${evName}*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nThank you for submitting your registration for *${evName}*.\n\n📋 *Application Summary:*\n• *Transaction ID:* {TXN_ID}\n• *Student Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Current Status:* ⏳ *Under Verification / Review*\n\n👉 Track your live status:\n{PORTAL_URL}\n\n📞 Committee Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "wa_admin_approved",
+        configKey: "whatsAppTplApproved",
+        source: "global",
+        name: "🟢 2. Application Approved & Verified Notice",
+        text: C?.whatsAppTplApproved || `🏛️ *${orgUpper}*\n🏆 *${evName}*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\n🎉 Hearty Congratulations! Your application for *${evName}* has been *APPROVED* by the Verification Committee.\n\n📋 *Application Details:*\n• *Transaction ID:* {TXN_ID}\n• *Student Name:* {STUDENT_NAME}\n• *Vibhag:* {VIBHAG}\n• *Stream / Class:* {STREAM}\n• *Status:* 🟢 *Approved & Verified*\n\n👉 View your pass on your dashboard:\n{PORTAL_URL}\n\n📞 Committee Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "wa_admin_needs_info",
+        configKey: "whatsAppTplNeedsInfo",
+        source: "global",
+        name: "⚠️ 3. Needs Info / Document Correction Notice",
+        text: C?.whatsAppTplNeedsInfo || `🏛️ *${orgUpper}*\n🏆 *${evName}*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nYour application (*{TXN_ID}*) requires additional information or document correction.\n\n⚠️ *Committee Remarks:*\n👉 *{REMARKS}*\n\n👉 Update on portal: {PORTAL_URL}\n📞 Committee Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "wa_admin_disapproved",
+        configKey: "whatsAppTplDisapproved",
+        source: "global",
+        name: "🔴 4. Disapproved Application Notice",
+        text: C?.whatsAppTplDisapproved || `🏛️ *${orgUpper}*\n🏆 *${evName}*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nRegarding your application (*{TXN_ID}*) for *${evName}*.\n\n• *Status:* 🔴 *Not Approved*\n• *Reason / Remarks:* {REMARKS}\n\n📞 Helpline: {HELPLINE_PHONES}`
+      },
+      {
+        id: "wa_admin_invite",
+        configKey: "whatsAppTplInvite",
+        source: "global",
+        name: "📩 5. Official Invitation Letter & Pass (Global)",
+        text: C?.whatsAppTplInvite || `🏛️ *${orgUpper}*\n🏆 *${evName} - Official Invitation*\n═══════════════════════\nNamaste *{STUDENT_NAME}*,\n\nWe are pleased to invite you and your family to *${evName}*.\n\n• *Pass ID:* {TXN_ID}\n• *Vibhag:* {VIBHAG}\n\n👉 *Download Official PDF Pass:*\n{INVITE_PDF_LINK}\n\n📞 Committee Helpline: {HELPLINE_PHONES}`
+      }
+    ];
+
+    // Also include any custom templates created in other workspaces (deduplicated by name)
+    const seenNames = new Set([...wsList, ...globalAdminTemplates].map(t => String(t.name || "").trim().toLowerCase()));
+    const otherWsTemplates = [];
+    (C?.events || []).forEach(evItem => {
+      if (!evItem || evItem.id === activeEvent?.id || evItem.title === activeEvent?.title) return;
+      const list = evItem.whatsAppTemplates || evItem.whatsappTemplates || [];
+      list.forEach(t => {
+        const cleanN = String(t?.name || "").trim();
+        if (!cleanN || seenNames.has(cleanN.toLowerCase())) return;
+        seenNames.add(cleanN.toLowerCase());
+        otherWsTemplates.push({
+          ...t,
+          id: `other_${evItem.id || "ws"}_${t.id || cleanN}`,
+          name: `${cleanN} (${evItem.title || "Other"})`,
+          source: "other_ws"
+        });
+      });
+    });
+
+    return [...wsList, ...globalAdminTemplates, ...otherWsTemplates];
+  }, [activeEvent?.id, activeEvent?.whatsAppTemplates, activeEvent?.whatsappTemplates, activeEvent?.title, C?.whatsAppTplPending, C?.whatsAppTplApproved, C?.whatsAppTplNeedsInfo, C?.whatsAppTplDisapproved, C?.whatsAppTplInvite, C?.events, C?.trust?.name]);
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+    const def = workspaceWaTemplates.find(t => t.id === inlineWaTplId) || workspaceWaTemplates.find(t => t.isDefault) || workspaceWaTemplates[0];
+    if (def) {
+      if (def.id !== inlineWaTplId) setInlineWaTplId(def.id);
+      setInlineWaDraft(def.text || def.body || "");
+    }
+  }, [selectedEventId, workspaceWaTemplates]);
+
+  const handleSaveInlineWaTemplate = async () => {
+    if (!activeEvent?.id) return;
+    setSavingInlineWa(true);
+    try {
+      const selectedObj = workspaceWaTemplates.find(t => t.id === inlineWaTplId);
+      let updatedC = { ...C };
+      if (selectedObj?.source === "global" && selectedObj.configKey) {
+        updatedC[selectedObj.configKey] = inlineWaDraft;
+      } else {
+        const wsOnly = workspaceWaTemplates
+          .filter(t => t.source === "workspace")
+          .map(({ source, configKey, ...rest }) =>
+            rest.id === inlineWaTplId ? { ...rest, text: inlineWaDraft, body: inlineWaDraft } : rest
+          );
+        const updatedEvents = (C.events || []).map(ev =>
+          (ev.id === activeEvent.id || ev.title === activeEvent.title)
+            ? { ...ev, whatsAppTemplates: wsOnly }
+            : ev
+        );
+        updatedC = { ...C, events: updatedEvents };
+      }
+      if (setC) setC(updatedC);
+      await fbSave(updatedC, auth?.idToken);
+      alert("✅ WhatsApp message template saved!");
+    } catch (err) {
+      alert("Failed to save WhatsApp template: " + err.message);
+    } finally {
+      setSavingInlineWa(false);
+    }
+  };
 
   const handleSaveTemplateConfig = async (conf) => {
     if (!configModal) return;
@@ -53191,9 +53768,23 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
   };
 
   const inviteRegs = regs.filter(r => {
-    if (!selectedEventId) return false;
+    if (!selectedEventId || !r) return false;
     const ev = inviteEvents.find(e => e.id === selectedEventId);
     if (!ev) return false;
+
+    // Exclude deleted / trashed records
+    if (r.deleted === true || r.deleted === "true" || r.isDeleted === true || r.isTrash === true || r.inTrash === true || r.Status === "Deleted" || r.status === "Deleted") {
+      return false;
+    }
+
+    // Only include Approved registrations (exclude Disapproved, Needs Info, Pending, Rejected)
+    // Manually imported special guests / directory contacts / donors are allowed unless explicitly disapproved or deletedGuest
+    const rawRegStatus = String(r.Status || r.status || "").trim().toLowerCase();
+    const isGuestOrDonor = Boolean(r.isSpecialGuest || r.isInviteGuest || r.isGlobalGuest || r.isDonor || r.globalGuestId);
+    if (r.deletedGuest === true && isGuestOrDonor && rawRegStatus !== "approved") return false;
+    const isDisapprovedOrIncomplete = ["disapproved", "rejected", "needs info", "pending", "cancelled", "canceled"].includes(rawRegStatus);
+    if (!isGuestOrDonor && rawRegStatus !== "approved") return false;
+    if (isGuestOrDonor && isDisapprovedOrIncomplete) return false;
 
     // For Donor Workspaces, include verified donors or imported donor entries
     if (ev.isDonorWorkspace) {
@@ -53249,14 +53840,23 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
       targetEventScope && targetEventScope !== 'current' && isEventMatchingScope(r, targetEventScope)
     );
 
-    // 1. Direct Event ID match
+    // 1. Direct Event ID, Code, Form ID & Title match (aligned with Registrations section)
     const evIdLower = (ev.id && ev.id !== "undefined") ? String(ev.id).trim().toLowerCase() : "";
+    const evCodeUpper = String(ev.code || ev.eventCode || "").trim().toUpperCase();
+    const evFormId = String(ev.formId || "").trim();
     const evTitleLower = String(ev.title || "").trim().toLowerCase();
     const evTitleGuLower = String(ev.titleGu || "").trim().toLowerCase();
     const rEvId = String(r.eventId || '').trim().toLowerCase();
+    const rEvCode = String(r.eventCode || '').trim().toUpperCase();
+    const rFormId = String(r.formId || '').trim();
     const rEvName = String(r.eventName || r.eventTitle || '').trim().toLowerCase();
+    const rTxnUpper = String(r['Transaction ID'] || r.transactionId || '').trim().toUpperCase();
 
-    const isDirectIdMatch = Boolean(evIdLower && (rEvId === evIdLower || rEvName === evIdLower));
+    const isDirectIdMatch = Boolean(
+      (evIdLower && (rEvId === evIdLower || rEvName === evIdLower)) ||
+      (evCodeUpper && rEvCode && rEvCode === evCodeUpper) ||
+      (evFormId && rFormId && rFormId === evFormId)
+    );
     const isDirectTitleMatch = Boolean(
       (evTitleLower && (rEvName === evTitleLower || rEvId === evTitleLower)) ||
       (evTitleGuLower && (rEvName === evTitleGuLower || rEvId === evTitleGuLower))
@@ -53268,9 +53868,19 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
       (r.workspaceId && String(r.workspaceId) === String(ev.id))
     );
 
-    // 3. Education loose match ONLY IF current workspace title is education
+    // 3. Education loose match ONLY IF current workspace title is education (100% aligned with Registrations)
     let isEduLooseMatch = false;
-    if (evTitleLower.includes('education') && (rEvName.includes('education') || rEvId.includes('education') || rEvId.includes('1785425112515'))) {
+    const rCombinedMeta = `${rEvId} ${rEvName} ${String(r.program || '')} ${String(r.purpose || '')}`.toLowerCase();
+    if ((evTitleLower.includes('education') || evTitleLower.includes('felicitation') || evCodeUpper === 'EDU26') && (
+      rCombinedMeta.includes('education') ||
+      rCombinedMeta.includes('felicitation') ||
+      rCombinedMeta.includes('vidya') ||
+      rCombinedMeta.includes('student') ||
+      rEvId.includes('1785425112515') ||
+      rTxnUpper.startsWith('EDU') ||
+      rTxnUpper.startsWith('VG-') ||
+      (!isGuestOrDonor && (r['Stream / Class'] || r['Stream'] || r['Final Stream1'] || r['% Obtained']))
+    )) {
       isEduLooseMatch = true;
     }
 
@@ -53304,8 +53914,8 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
       return false;
     }
 
-    // If viewing default "Official Invite Letter", show entries assigned to default or not specifically isolated to other custom templates
-    if (activeDocId === "invite") {
+    // If viewing default "Official Invite Letter", only isolate non-approved manually imported guests assigned strictly to a custom template
+    if (activeDocId === "invite" && isGuestOrDonor && rawRegStatus !== "approved") {
       if (r.targetTemplateId && r.targetTemplateId !== "invite" && r.targetTemplateId !== "cert") {
         if (!Array.isArray(r.assignedDocTypes) || !r.assignedDocTypes.includes("invite")) {
           return false;
@@ -53339,8 +53949,10 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
     } else if (key === "Date Approved") {
       try { return r._submittedAt ? new Date(r._submittedAt).toLocaleString().split(',')[0] : "-"; }
       catch(e){ return "-"; }
-    } else if (key === "Status") {
-      return String(r.Status || r.status || "Pending");
+    } else if (key === "Status" || key === "Pass Release") {
+      const activeDocId = currentDocTpl?.id || 'invite';
+      const st = getDocReleaseStatus(r, activeDocId);
+      return st.isHeld ? "On Hold" : st.isReleased ? "Live on Dashboard" : "Not Released";
     } else if (key === "Viewed") {
       return r.inviteViewCount > 0 ? "Yes" : "No";
     } else if (key === "Downloaded") {
@@ -53391,6 +54003,77 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
     
     return true;
   });
+
+  // Status-safe WhatsApp target list: Pending / Needs Info / Disapproved templates ONLY target students with that exact status
+  const waTargetInfo = useMemo(() => {
+    const statusMap = {
+      wa_admin_pending: { status: "Pending", label: "Under Verification / Pending", color: "#B45309", bg: "#FFFBEB", border: "#FDE68A" },
+      wa_admin_needs_info: { status: "Needs Info", label: "Needs Info", color: "#D97706", bg: "#FFFBEB", border: "#FCD34D" },
+      wa_admin_disapproved: { status: "Disapproved", label: "Disapproved", color: "#DC2626", bg: "#FEF2F2", border: "#FECACA" }
+    };
+    const restricted = statusMap[inlineWaTplId];
+    if (!restricted) {
+      const list = selectedIds.length > 0
+        ? filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID']))
+        : filteredRegs;
+      return {
+        isStatusRestricted: false,
+        status: "Approved",
+        label: selectedIds.length > 0 ? `${selectedIds.length} Selected` : "Approved Recipients",
+        recipients: list,
+        color: "#15803D",
+        bg: "#F0FDF4",
+        border: "#86EFAC"
+      };
+    }
+
+    const ev = activeEvent || {};
+    const evIdLower = (ev.id && ev.id !== "undefined") ? String(ev.id).trim().toLowerCase() : "";
+    const evCodeUpper = String(ev.code || ev.eventCode || "").trim().toUpperCase();
+    const evFormId = String(ev.formId || "").trim();
+    const evTitleLower = String(ev.title || "").trim().toLowerCase();
+    const evTitleGuLower = String(ev.titleGu || "").trim().toLowerCase();
+
+    const matched = (regs || []).filter(r => {
+      if (!r) return false;
+      if (r.deleted === true || r.deleted === "true" || r.isDeleted === true || r.isTrash === true || r.inTrash === true || r.Status === "Deleted" || r.status === "Deleted") return false;
+      const isGuest = Boolean(r.isGlobalGuest || r.isSpecialGuest || r.formId === "global_guest_directory");
+      if (isGuest && !r.eventId && !r.eventName) return false;
+
+      const rEvId = String(r.eventId || '').trim().toLowerCase();
+      const rEvCode = String(r.eventCode || '').trim().toUpperCase();
+      const rFormId = String(r.formId || '').trim();
+      const rEvName = String(r.eventName || r.eventTitle || '').trim().toLowerCase();
+      const rTxnUpper = String(r['Transaction ID'] || r.transactionId || '').trim().toUpperCase();
+      const rCombined = `${rEvId} ${rEvName} ${String(r.program || '')} ${String(r.purpose || '')}`.toLowerCase();
+
+      const belongsToEv = Boolean(
+        (evIdLower && (rEvId === evIdLower || rEvName === evIdLower)) ||
+        (evCodeUpper && rEvCode && rEvCode === evCodeUpper) ||
+        (evFormId && rFormId && rFormId === evFormId) ||
+        (evTitleLower && (rEvName === evTitleLower || rEvId === evTitleLower)) ||
+        (evTitleGuLower && (rEvName === evTitleGuLower || rEvId === evTitleGuLower)) ||
+        ((evTitleLower.includes('education') || evTitleLower.includes('felicitation') || evCodeUpper === 'EDU26') && (
+          rCombined.includes('education') || rCombined.includes('felicitation') || rCombined.includes('vidya') || rCombined.includes('student') ||
+          rEvId.includes('1785425112515') || rTxnUpper.startsWith('EDU') || rTxnUpper.startsWith('VG-') ||
+          Boolean(r['Stream / Class'] || r['Stream'] || r['Final Stream1'] || r['% Obtained'])
+        ))
+      );
+      if (!belongsToEv) return false;
+
+      const st = String(r.Status || r.status || "").trim().toLowerCase();
+      if (restricted.status === "Pending") return !st || st === "pending" || st === "under review";
+      if (restricted.status === "Needs Info") return st === "needs info";
+      if (restricted.status === "Disapproved") return st === "disapproved" || st === "rejected";
+      return false;
+    });
+
+    return {
+      isStatusRestricted: true,
+      ...restricted,
+      recipients: matched
+    };
+  }, [inlineWaTplId, filteredRegs, selectedIds, regs, activeEvent]);
 
   console.log({ length: filteredRegs.length, extraColFilters });
 
@@ -53563,6 +54246,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
 
   const fileInputRef = useRef(null);
   const [uploadingExcel, setUploadingExcel] = useState(false);
+  const [excelImportProgress, setExcelImportProgress] = useState({ current: 0, total: 0 });
 
 
   const handleDownloadSampleExcel = () => {
@@ -53781,7 +54465,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
 
         const baseGroups = rawGroup ? getContactGroups({ group: String(rawGroup) }) : [];
         const vibhagGroup = (finalVibhag && finalVibhag !== "General") ? [finalVibhag] : [];
-        const assignedGroups = Array.from(new Set([...baseGroups, ...vibhagGroup])).filter(Boolean);
+        const assignedGroups = Array.from(new Set(baseGroups)).filter(Boolean);
         const finalGroups = assignedGroups.length > 0 ? assignedGroups : ["CWC Member"];
         const groupStr = finalGroups.join(", ");
 
@@ -53822,7 +54506,12 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
           };
           delete updatedPayload.id;
           delete updatedPayload._submittedAt;
-          await fbUpdateRegistration(existingContact.id, updatedPayload, auth?.idToken);
+          delete updatedPayload._collection;
+          if (existingContact._collection === 'contacts') {
+            await fbUpdateContact(existingContact.id, updatedPayload, auth?.idToken);
+          } else {
+            await fbUpdateRegistration(existingContact.id, updatedPayload, auth?.idToken);
+          }
           updatedCount++;
         } else {
           // Create new global guest
@@ -53854,6 +54543,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
           createdCount++;
         }
         successCount++;
+        setExcelImportProgress({ current: successCount, total: rows.length });
       }
 
       alert(`✅ Successfully processed ${successCount} contact(s) (${updatedCount} updated with official Vibhag, ${createdCount} newly added)!`);
@@ -53862,8 +54552,30 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
       alert("Error reading file: " + err.message);
     } finally {
       setUploadingExcel(false);
+      setExcelImportProgress({ current: 0, total: 0 });
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const getImportableTagGroups = (g) => {
+    const officialVibhags = typeof getStandardVibhagsList === 'function' ? getStandardVibhagsList(C) : [];
+    const officialVibhagsLower = new Set(officialVibhags.map(v => String(v || "").trim().toLowerCase()));
+    const ownVibs = [
+      g?.Vibhag, g?.vibhag, g?.['Vibhag New'], g?.['Vibhag Name'], g?.['Vibhag_Name'],
+      typeof resolveGuestVibhag === 'function' ? resolveGuestVibhag(g) : ""
+    ].map(v => String(v || "").trim().toLowerCase()).filter(Boolean);
+
+    const rawGroups = typeof getContactGroups === 'function' ? getContactGroups(g) : (Array.isArray(g?.groups) ? g.groups : []);
+    const pureTags = rawGroups.filter(grp => {
+      const clean = String(grp || "").trim();
+      const low = clean.toLowerCase();
+      if (!low || low === "unspecified" || low === "none" || low === "-") return false;
+      if (ownVibs.includes(low)) return false;
+      if (officialVibhagsLower.has(low)) return false;
+      if (/^\d+(-\d+)?\s+[A-Za-z]/.test(clean)) return false; // numbered Vibhag names like "1 UMERKHADI", "27-28 G T B NAGAR"
+      return true;
+    });
+    return pureTags.length > 0 ? pureTags : ["Untagged"];
   };
 
   const handleImportMultipleContactGroups = async (targetGroups) => {
@@ -53880,7 +54592,7 @@ function AdminInviteLetters({ mob, C, setC, auth, onPreviewDashboard, onOpenUser
 
     const matchedGuestsMap = new Map();
     globalGuests.forEach(g => {
-      const gGroups = getResolvedContactGroups ? getResolvedContactGroups(g) : getContactGroups(g);
+      const gGroups = getImportableTagGroups(g);
       const isMatched = groupsList.some(grp => gGroups.includes(grp));
       if (isMatched && !matchedGuestsMap.has(g.id)) {
         matchedGuestsMap.set(g.id, g);
@@ -54076,6 +54788,52 @@ This cannot be undone.`)) return;
       fetchRegs();
     } catch (err) {
       alert("Error importing guest: " + err.message);
+    }
+  };
+
+  const handleSaveInlineGuest = async (g) => {
+    if (!g || !g.id) return;
+    setSavingInlineGuest(true);
+    try {
+      const cleanName = String(inlineEditDraft.fullName || "").trim();
+      const cleanMob = String(inlineEditDraft.mobile || "").replace(/\D/g, "").slice(-10);
+      const cleanDesig = String(inlineEditDraft.designation || "").trim();
+      const cleanVib = String(inlineEditDraft.vibhag || "").trim();
+
+      const patch = {
+        "Full Name": cleanName,
+        Name: cleanName,
+        name: cleanName,
+        Mobile: cleanMob,
+        "Mobile Number": cleanMob,
+        mobile: cleanMob,
+        phone: cleanMob,
+        Designation: cleanDesig,
+        designation: cleanDesig,
+        "Designation / Role": cleanDesig,
+        Vibhag: cleanVib,
+        vibhag: cleanVib,
+        "Vibhag New": cleanVib
+      };
+
+      const updatedObj = { ...g, ...patch };
+      const cleanCopy = { ...updatedObj };
+      delete cleanCopy.id;
+      delete cleanCopy._submittedAt;
+      delete cleanCopy._collection;
+
+      if (g._collection === 'contacts') {
+        setContactsList(prev => (prev || []).map(x => x.id === g.id ? { ...x, ...patch } : x));
+        await fbUpdateContact(g.id, cleanCopy, auth?.idToken);
+      } else {
+        setRegs(prev => (prev || []).map(x => x.id === g.id ? { ...x, ...patch } : x));
+        await fbUpdateRegistration(g.id, cleanCopy, auth?.idToken);
+      }
+      setInlineEditGuestId(null);
+    } catch (err) {
+      alert("Failed to update contact: " + err.message);
+    } finally {
+      setSavingInlineGuest(false);
     }
   };
 
@@ -54276,6 +55034,69 @@ This cannot be undone.`)) return;
       alert(`Error after releasing ${successCount} ${currentDocTpl?.name || 'documents'}: ` + e.message);
     }
     setReleasingAll(false);
+  };
+
+  const handleBulkReleaseSelected = async (shouldRelease = true) => {
+    const docId = currentDocTpl?.id || 'invite';
+    const docName = currentDocTpl?.name || 'document';
+    const selectedList = filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID']));
+    if (selectedList.length === 0) return;
+
+    const targets = selectedList.filter(r => {
+      const st = getDocReleaseStatus(r, docId);
+      return shouldRelease ? !st.isReleased : st.isReleased;
+    });
+
+    if (targets.length === 0) {
+      alert(shouldRelease
+        ? `All ${selectedList.length} selected ${docName}(s) are already released!`
+        : `None of the ${selectedList.length} selected ${docName}(s) are currently released.`);
+      return;
+    }
+
+    const actionWord = shouldRelease ? "Release" : "Revoke";
+    if (!window.confirm(`${actionWord} "${docName}" for ${targets.length} selected recipient(s)?`)) return;
+
+    setReleasingAll(true);
+    let successCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i += 8) {
+        const chunk = targets.slice(i, i + 8);
+        await Promise.all(chunk.map(async (r) => {
+          const updatedR = { ...r };
+          if (docId === 'cert') {
+            updatedR.certificateReleased = shouldRelease;
+            if (shouldRelease) updatedR.certificateHold = false;
+          } else if (docId === 'invite') {
+            updatedR.inviteLetterReleased = shouldRelease;
+            if (shouldRelease) updatedR.inviteLetterHold = false;
+          } else {
+            const currentReleased = { ...(r.releasedDocs || {}) };
+            currentReleased[docId] = shouldRelease;
+            updatedR.releasedDocs = currentReleased;
+            if (shouldRelease && r.heldDocs && r.heldDocs[docId]) {
+              const currentHeld = { ...(r.heldDocs || {}) };
+              currentHeld[docId] = false;
+              updatedR.heldDocs = currentHeld;
+            }
+          }
+          const cleanPayload = { ...updatedR };
+          delete cleanPayload.id;
+          delete cleanPayload._submittedAt;
+          delete cleanPayload._collection;
+          if (r.id) {
+            await fbUpdateRegistration(r.id, cleanPayload, auth?.idToken);
+          }
+          setRegs(prev => prev.map(x => x.id === r.id ? { ...x, ...updatedR } : x));
+          successCount++;
+        }));
+      }
+      alert(`✅ Successfully ${shouldRelease ? "released" : "revoked"} "${docName}" for ${successCount} recipient(s)!`);
+    } catch (e) {
+      alert(`Error after updating ${successCount} recipient(s): ` + e.message);
+    } finally {
+      setReleasingAll(false);
+    }
   };
 
   const handlePreview = async (r, ev) => {
@@ -54546,10 +55367,17 @@ This cannot be undone.`)) return;
     const cleanCopy = { ...updatedData };
     delete cleanCopy.id;
     delete cleanCopy._submittedAt;
+    delete cleanCopy._collection;
 
     try {
-      await fbUpdateRegistration(guest.id, cleanCopy, auth?.idToken);
+      const isInContacts = guest._collection === 'contacts' || (contactsList || []).some(c => c.id === guest.id);
+      setContactsList(prev => (prev || []).map(c => c.id === guest.id ? { ...c, ...updatedData } : c));
       setRegs(prev => prev.map(r => r.id === guest.id ? { ...r, ...updatedData } : r));
+      if (isInContacts) {
+        await fbUpdateContact(guest.id, cleanCopy, auth?.idToken);
+      } else {
+        await fbUpdateRegistration(guest.id, cleanCopy, auth?.idToken);
+      }
     } catch(err) {
       alert("Failed to update group: " + err.message);
     }
@@ -54571,10 +55399,17 @@ This cannot be undone.`)) return;
     const cleanCopy = { ...updatedData };
     delete cleanCopy.id;
     delete cleanCopy._submittedAt;
+    delete cleanCopy._collection;
 
     try {
-      await fbUpdateRegistration(guest.id, cleanCopy, auth?.idToken);
+      const isInContacts = guest._collection === 'contacts' || (contactsList || []).some(c => c.id === guest.id);
+      setContactsList(prev => (prev || []).map(c => c.id === guest.id ? { ...c, ...updatedData } : c));
       setRegs(prev => prev.map(r => r.id === guest.id ? { ...r, ...updatedData } : r));
+      if (isInContacts) {
+        await fbUpdateContact(guest.id, cleanCopy, auth?.idToken);
+      } else {
+        await fbUpdateRegistration(guest.id, cleanCopy, auth?.idToken);
+      }
     } catch(err) {
       alert("Failed to remove group: " + err.message);
     }
@@ -54609,9 +55444,16 @@ This cannot be undone.`)) return;
         const cleanCopy = { ...updatedData };
         delete cleanCopy.id;
         delete cleanCopy._submittedAt;
+        delete cleanCopy._collection;
 
-        await fbUpdateRegistration(g.id, cleanCopy, auth?.idToken);
+        const isInContacts = g._collection === 'contacts' || (contactsList || []).some(c => c.id === g.id);
+        setContactsList(prev => (prev || []).map(c => c.id === g.id ? { ...c, ...updatedData } : c));
         setRegs(prev => prev.map(r => r.id === g.id ? { ...r, ...updatedData } : r));
+        if (isInContacts) {
+          await fbUpdateContact(g.id, cleanCopy, auth?.idToken);
+        } else {
+          await fbUpdateRegistration(g.id, cleanCopy, auth?.idToken);
+        }
         successCount++;
       }
       alert(`✅ Successfully added group "${cleanGroup}" to ${successCount} contact(s)!`);
@@ -54626,81 +55468,152 @@ This cannot be undone.`)) return;
   };
 
   const renderGlobalGuestsModal = () => {
-    // Extract unique groups across all global guests for the filter bar
+    const getGuestDisplayName = (g) => {
+      const raw = g["Full Name"] || g.Name || g.name || g["Participant Name"] || g["Student Name"] || g["Member Name"] || g["Submitted By"] || "";
+      return String(raw).replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+    };
+    const getGuestMobile = (g) => String(g.Mobile || g["Mobile Number"] || g.mobile || g.phone || "").replace(/\D/g, "").slice(-10);
+    const getGuestDesig = (g) => String(g.Designation || g.designation || g["Designation / Role"] || g.Role || "").trim();
+    const getGuestVibhag = (g) => {
+      const resolved = typeof resolveGuestVibhag === 'function' ? resolveGuestVibhag(g) : (g.Vibhag || g.vibhag || g["Vibhag New"] || "");
+      const low = String(resolved || "").trim().toLowerCase();
+      if (!low || ['general', 'cwc member', 'committee', 'trustee', 'general committee', 'unspecified', 'cwc', '-', 'blank', 'none', 'null'].includes(low)) return "";
+      return String(resolved).trim();
+    };
+    const isGuestIncomplete = (g) => !getGuestDisplayName(g) || getGuestMobile(g).length < 10;
+
+    const officialVibhags = typeof getStandardVibhagsList === 'function' ? getStandardVibhagsList(C) : [];
+    const officialVibhagsLowerSet = new Set(officialVibhags.map(v => String(v || "").trim().toLowerCase()));
+    const getPureContactGroups = (g) => {
+      const ownVib = getGuestVibhag(g).toLowerCase();
+      return getContactGroups(g).filter(grp => {
+        const low = String(grp || "").trim().toLowerCase();
+        if (!low) return false;
+        if (ownVib && low === ownVib) return false;
+        if (officialVibhagsLowerSet.has(low)) return false;
+        return true;
+      });
+    };
+
+    // Extract unique groups across all global guests for the filter bar (excluding Vibhag names)
     const allGroupsSet = new Set();
     globalGuests.forEach(g => {
-      getContactGroups(g).forEach(grp => allGroupsSet.add(grp));
+      getPureContactGroups(g).forEach(grp => allGroupsSet.add(grp));
     });
     const uniqueGroups = Array.from(allGroupsSet).sort();
 
-    // Filter guests based on directoryGroupFilter and search query
+    const completeCount = globalGuests.filter(g => !isGuestIncomplete(g)).length;
+    const missingCount = globalGuests.length - completeCount;
+
+    // Filter + Sort guests
     const filteredDirectoryGuests = (directoryGroupFilter === "All"
       ? globalGuests
-      : globalGuests.filter(g => getContactGroups(g).includes(directoryGroupFilter))
+      : globalGuests.filter(g => getPureContactGroups(g).includes(directoryGroupFilter))
     ).filter(g => {
+      if (directoryInfoFilter === "complete" && isGuestIncomplete(g)) return false;
+      if (directoryInfoFilter === "missing" && !isGuestIncomplete(g)) return false;
       if (!directorySearch.trim()) return true;
       const q = directorySearch.toLowerCase().trim();
-      const name = String(g['Full Name'] || g['Participant Name'] || g.name || '').toLowerCase();
-      const mob = String(g.Mobile || g['Mobile Number'] || g.mobile || g.phone || '').toLowerCase();
-      const desig = String(g.Designation || g.designation || g['Designation / Role'] || '').toLowerCase();
-      const vib = String(g.Vibhag || g.vibhag || g['Vibhag New'] || '').toLowerCase();
+      const name = getGuestDisplayName(g).toLowerCase();
+      const mob = getGuestMobile(g).toLowerCase();
+      const desig = getGuestDesig(g).toLowerCase();
+      const vib = getGuestVibhag(g).toLowerCase();
       const grps = (typeof getContactGroups === 'function' ? getContactGroups(g) : (g.groups || [])).join(' ').toLowerCase();
       return name.includes(q) || mob.includes(q) || desig.includes(q) || vib.includes(q) || grps.includes(q);
+    }).slice().sort((a, b) => {
+      const nameA = getGuestDisplayName(a).toLowerCase();
+      const nameB = getGuestDisplayName(b).toLowerCase();
+      const vibA = getGuestVibhag(a).toLowerCase();
+      const vibB = getGuestVibhag(b).toLowerCase();
+      const desigA = getGuestDesig(a).toLowerCase();
+      const desigB = getGuestDesig(b).toLowerCase();
+      const incA = isGuestIncomplete(a) ? 1 : 0;
+      const incB = isGuestIncomplete(b) ? 1 : 0;
+
+      if (directorySortBy === "name_asc") {
+        if (!nameA && nameB) return 1;
+        if (nameA && !nameB) return -1;
+        return nameA.localeCompare(nameB);
+      }
+      if (directorySortBy === "name_desc") {
+        if (!nameA && nameB) return 1;
+        if (nameA && !nameB) return -1;
+        return nameB.localeCompare(nameA);
+      }
+      if (directorySortBy === "vibhag_asc") {
+        if (!vibA && vibB) return 1;
+        if (vibA && !vibB) return -1;
+        return vibA.localeCompare(vibB) || nameA.localeCompare(nameB);
+      }
+      if (directorySortBy === "desig_asc") {
+        if (!desigA && desigB) return 1;
+        if (desigA && !desigB) return -1;
+        return desigA.localeCompare(desigB) || nameA.localeCompare(nameB);
+      }
+      if (directorySortBy === "complete_first") return (incA - incB) || nameA.localeCompare(nameB);
+      if (directorySortBy === "missing_first") return (incB - incA) || nameA.localeCompare(nameB);
+      return 0;
     });
 
+    const isFormOpen = Boolean(showDirectoryFormPanel || editingGuest);
+
     return (
-      <div style={{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(15, 23, 42, 0.65)",backdropFilter:"blur(4px)",zIndex:99999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
-        <div style={{background:"#FFFFFF",borderRadius:20,width:"100%",maxWidth:1120,maxHeight:"92vh",display:"flex",flexDirection:"column",boxShadow:"0 25px 50px -12px rgba(0, 0, 0, 0.35)",overflow:"hidden",border:"1px solid #E2E8F0"}}>
-          
+      <div style={{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(15, 23, 42, 0.65)",backdropFilter:"blur(4px)",zIndex:99999,display:"flex",alignItems:"center",justifyContent:"center",padding:mob?8:16}}>
+        <div style={{background:"#FFFFFF",borderRadius:18,width:"100%",maxWidth:1240,maxHeight:"93vh",display:"flex",flexDirection:"column",boxShadow:"0 25px 50px -12px rgba(0, 0, 0, 0.35)",overflow:"hidden",border:"1px solid #E2E8F0"}}>
+
           {/* Modal Top Header */}
-          <div style={{padding:"18px 24px",background:"linear-gradient(135deg, #0F172A 0%, #1E293B 100%)",color:"white",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid #334155"}}>
+          <div style={{padding:"14px 22px",background:"linear-gradient(135deg, #0F172A 0%, #1E293B 100%)",color:"white",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10,borderBottom:"1px solid #334155"}}>
             <div style={{display:"flex",alignItems:"center",gap:12}}>
-              <div style={{width:40,height:40,borderRadius:10,background:"linear-gradient(135deg, #2563EB, #1D4ED8)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"1.3rem",boxShadow:"0 4px 10px rgba(37,99,235,0.3)"}}>
+              <div style={{width:38,height:38,borderRadius:10,background:"linear-gradient(135deg, #2563EB, #1D4ED8)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"1.2rem"}}>
                 👥
               </div>
               <div>
-                <h2 style={{margin:0,fontSize:"1.22rem",fontWeight:800,letterSpacing:"-0.01em",color:"#FFFFFF",display:"flex",alignItems:"center",gap:8}}>
+                <h2 style={{margin:0,fontSize:"1.15rem",fontWeight:800,color:"#FFFFFF",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                   Special Guests & Committee Directory
-                  <span style={{background:"rgba(255,255,255,0.15)",color:"#93C5FD",fontSize:".74rem",padding:"2px 8px",borderRadius:20,fontWeight:700}}>
-                    {globalGuests.length} Total Contacts
+                  <span style={{background:"rgba(255,255,255,0.15)",color:"#93C5FD",fontSize:".72rem",padding:"2px 8px",borderRadius:20,fontWeight:700}}>
+                    {globalGuests.length} Contacts
                   </span>
                 </h2>
-                <p style={{margin:"3px 0 0 0",fontSize:".8rem",color:"#94A3B8"}}>
-                  Central address book: assign multiple committee groups, link official Vibhags, and import effortlessly into any workspace.
+                <p style={{margin:"2px 0 0 0",fontSize:".76rem",color:"#94A3B8"}}>
+                  Click ✏️ on any row to quick-edit inline, sort by any column, or bulk-tag & clean up contacts.
                 </p>
               </div>
             </div>
 
-            <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isFormOpen) {
+                    setShowDirectoryFormPanel(false);
+                    setEditingGuest(null);
+                  } else {
+                    setEditingGuest(null);
+                    setGuestForm({ fullName: "", mobile: "", email: "", address: "", designation: "", vibhag: "", group: "CWC Member", groups: ["CWC Member"] });
+                    setShowDirectoryFormPanel(true);
+                  }
+                }}
+                style={{padding:"7px 14px",borderRadius:8,background:isFormOpen?"#334155":"#2563EB",color:"white",border:"none",fontWeight:800,fontSize:".8rem",cursor:"pointer",display:"flex",alignItems:"center",gap:6}}
+              >
+                <span>{isFormOpen ? "✕ Hide Form" : "➕ Add Contact / Excel Import"}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handleExportDirectoryContacts(false)}
-                style={{
-                  padding:"7px 14px",
-                  borderRadius:8,
-                  background:"#10B981",
-                  color:"white",
-                  border:"none",
-                  fontWeight:800,
-                  fontSize:".8rem",
-                  cursor:"pointer",
-                  display:"flex",
-                  alignItems:"center",
-                  gap:6,
-                  boxShadow:"0 2px 6px rgba(16,185,129,0.3)"
-                }}
+                style={{padding:"7px 14px",borderRadius:8,background:"#10B981",color:"white",border:"none",fontWeight:800,fontSize:".8rem",cursor:"pointer",display:"flex",alignItems:"center",gap:6}}
                 title="Export all directory contacts to Excel"
               >
-                <span>📤</span> Export All ({globalGuests.length})
+                <span>📤</span> Export ({globalGuests.length})
               </button>
-
-              <button 
+              <button
                 onClick={()=>{
-                  setShowGlobalGuestsModal(false); 
+                  setShowGlobalGuestsModal(false);
                   setShowDirectoryModal(false);
+                  setShowDirectoryFormPanel(false);
                   setEditingGuest(null);
+                  setInlineEditGuestId(null);
                   setGuestForm({ fullName: "", mobile: "", email: "", address: "", designation: "", vibhag: "", group: "CWC Member", groups: ["CWC Member"] });
-                }} 
+                }}
                 style={{background:"rgba(255,255,255,0.1)",border:"none",borderRadius:8,width:34,height:34,cursor:"pointer",fontWeight:800,fontSize:"1.1rem",color:"#CBD5E1",display:"flex",alignItems:"center",justifyContent:"center"}}
                 title="Close Modal"
               >
@@ -54710,10 +55623,10 @@ This cannot be undone.`)) return;
           </div>
 
           {/* Modal Body Container */}
-          <div style={{display:"flex",gap:20,flexDirection:mob?"column":"row",padding:20,overflowY:"auto",flex:1,background:"#F8FAFC"}}>
-            
-            {/* Left Column: Modern Card for Add / Edit Contact + Import Hub */}
-            <div style={{flex:1.05,display:"flex",flexDirection:"column",gap:16}}>
+          <div style={{display:"flex",gap:16,flexDirection:mob?"column":"row",padding:16,overflow:"hidden",flex:1,background:"#F8FAFC"}}>
+
+            {isFormOpen && (
+            <div style={{flex:"0 0 360px",maxWidth:mob?"100%":360,overflowY:"auto",display:"flex",flexDirection:"column",gap:14}}>
               
               {/* Form Card */}
               <div style={{background:"#FFFFFF",borderRadius:14,border:"1px solid #E2E8F0",padding:18,boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}>
@@ -54985,193 +55898,142 @@ This cannot be undone.`)) return;
                     boxShadow:"0 2px 6px rgba(2,132,199,0.25)"
                   }}
                 >
-                  <span>📂</span> {uploadingExcel ? "Importing Contacts..." : "Upload Completed Excel / CSV File"}
+                  <span>📂</span> {uploadingExcel ? (excelImportProgress.total > 0 ? `Importing ${excelImportProgress.current} / ${excelImportProgress.total}...` : "Importing Contacts...") : "Upload Completed Excel / CSV File"}
                 </button>
               </div>
             </div>
 
-            {/* Right Column: Sleek Directory Contacts List with Category Pills & Search */}
-            <div style={{flex:1.45,display:"flex",flexDirection:"column",gap:10}}>
-              
-              {/* Directory Filter & Search Header Card */}
-              <div style={{background:"#FFFFFF",borderRadius:14,border:"1px solid #E2E8F0",padding:"12px 14px",boxShadow:"0 2px 8px rgba(0,0,0,0.04)"}}>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
-                  <div style={{display:"flex",alignItems:"center",gap:8}}>
-                    <span style={{fontSize:".92rem",fontWeight:800,color:"#0F172A"}}>
-                      Contacts Directory
-                    </span>
-                    <span style={{fontSize:".74rem",background:"#E0F2FE",color:"#0369A1",fontWeight:800,padding:"2px 8px",borderRadius:12}}>
-                      {filteredDirectoryGuests.length} of {globalGuests.length}
-                    </span>
-                  </div>
+            )}
 
-                  <div style={{display:"flex",alignItems:"center",gap:6}}>
-                    {directoryGroupFilter !== "All" && (
-                      <button 
-                        type="button" 
-                        onClick={() => setDirectoryGroupFilter("All")}
-                        style={{background:"none",border:"none",color:"#2563EB",fontSize:".74rem",fontWeight:800,cursor:"pointer"}}
-                      >
-                        Reset Group
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleExportDirectoryContacts(true)}
-                      style={{
-                        padding:"4px 10px",
-                        borderRadius:6,
-                        background:"#F0FDF4",
-                        border:"1px solid #86EFAC",
-                        color:"#166534",
-                        fontSize:".74rem",
-                        fontWeight:800,
-                        cursor:"pointer",
-                        display:"flex",
-                        alignItems:"center",
-                        gap:4
-                      }}
-                      title="Export currently filtered contacts to Excel"
-                    >
-                      <span>📥</span> Export Filtered
-                    </button>
-                  </div>
+            {/* Full-Width Streamlined Contacts Table */}
+            <div style={{flex:1,display:"flex",flexDirection:"column",gap:10,minWidth:0,overflow:"hidden"}}>
+
+              {/* Toolbar: Search + Completeness Filter + Group Filter + Sort */}
+              <div style={{background:"#FFFFFF",borderRadius:12,border:"1px solid #E2E8F0",padding:"10px 14px",display:"flex",flexDirection:"column",gap:8,boxShadow:"0 1px 4px rgba(0,0,0,0.03)"}}>
+                <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                  <input
+                    type="text"
+                    placeholder="🔍 Search name, mobile, vibhag, designation..."
+                    value={directorySearch}
+                    onChange={e => setDirectorySearch(e.target.value)}
+                    style={{flex:1,minWidth:200,padding:"7px 11px",borderRadius:8,border:"1.5px solid #CBD5E1",fontSize:".82rem",fontFamily:"inherit",outline:"none"}}
+                  />
+
+                  <select
+                    value={directoryGroupFilter}
+                    onChange={e => setDirectoryGroupFilter(e.target.value)}
+                    style={{padding:"7px 10px",borderRadius:8,border:"1.5px solid #CBD5E1",fontSize:".8rem",fontWeight:700,background:"white",color:"#0F172A",cursor:"pointer"}}
+                    title="Filter by Contact Group"
+                  >
+                    <option value="All">👥 All Groups ({globalGuests.length})</option>
+                    {uniqueGroups.map(grp => {
+                      const count = globalGuests.filter(g => getPureContactGroups(g).includes(grp)).length;
+                      return <option key={grp} value={grp}>👥 {grp} ({count})</option>;
+                    })}
+                  </select>
+
+                  <select
+                    value={directorySortBy}
+                    onChange={e => setDirectorySortBy(e.target.value)}
+                    style={{padding:"7px 10px",borderRadius:8,border:"1.5px solid #0D4B5E",fontSize:".8rem",fontWeight:700,background:"#F0FDF4",color:"#0D4B5E",cursor:"pointer"}}
+                    title="Sort contacts"
+                  >
+                    <option value="name_asc">🔤 Sort: Name (A → Z)</option>
+                    <option value="name_desc">🔤 Sort: Name (Z → A)</option>
+                    <option value="vibhag_asc">📍 Sort: Vibhag (A → Z)</option>
+                    <option value="desig_asc">🏷️ Sort: Designation (A → Z)</option>
+                    <option value="complete_first">✅ Sort: Complete First</option>
+                    <option value="missing_first">⚠️ Sort: Missing Info First</option>
+                  </select>
                 </div>
 
-                {/* Search Bar & Filter Pills */}
-                <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-                  <div style={{flex:1,minWidth:180}}>
-                    <input 
-                      type="text" 
-                      placeholder="🔍 Search name, mobile, vibhag, designation..." 
-                      value={directorySearch}
-                      onChange={e => setDirectorySearch(e.target.value)}
-                      style={{width:"100%",padding:"6px 10px",borderRadius:6,border:"1px solid #CBD5E1",fontSize:".78rem",fontFamily:"inherit",boxSizing:"border-box",background:"#FAFAFA"}}
-                    />
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+                  <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+                    {[
+                      { id: "all", label: `All (${globalGuests.length})`, activeBg: "#0F172A", activeColor: "white" },
+                      { id: "complete", label: `✅ Complete (${completeCount})`, activeBg: "#15803D", activeColor: "white" },
+                      { id: "missing", label: `⚠️ Missing Info (${missingCount})`, activeBg: "#D97706", activeColor: "white" }
+                    ].map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setDirectoryInfoFilter(f.id)}
+                        style={{
+                          padding:"4px 10px",
+                          borderRadius:999,
+                          fontSize:".74rem",
+                          fontWeight:800,
+                          cursor:"pointer",
+                          border: directoryInfoFilter === f.id ? "none" : "1px solid #CBD5E1",
+                          background: directoryInfoFilter === f.id ? f.activeBg : "white",
+                          color: directoryInfoFilter === f.id ? f.activeColor : "#475569"
+                        }}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    <span style={{fontSize:".74rem",color:"#64748B",fontWeight:600,marginLeft:4}}>
+                      Showing <strong>{filteredDirectoryGuests.length}</strong> contacts
+                    </span>
                   </div>
 
-                  <div style={{display:"flex",gap:4,alignItems:"center",flexWrap:"wrap"}}>
-                    <button
-                      type="button"
-                      onClick={() => setDirectoryGroupFilter("All")}
-                      style={{
-                        padding:"4px 8px",
-                        borderRadius:6,
-                        fontSize:".7rem",
-                        fontWeight:800,
-                        cursor:"pointer",
-                        border: directoryGroupFilter === "All" ? "1px solid #0F172A" : "1px solid #CBD5E1",
-                        background: directoryGroupFilter === "All" ? "#0F172A" : "white",
-                        color: directoryGroupFilter === "All" ? "white" : "#475569"
-                      }}
-                    >
-                      All ({globalGuests.length})
-                    </button>
-
-                    {uniqueGroups.slice(0, 2).map(grp => {
-                      const count = globalGuests.filter(g => getContactGroups(g).includes(grp)).length;
-                      const isActive = directoryGroupFilter === grp;
-                      return (
-                        <button
-                          key={grp}
-                          type="button"
-                          onClick={() => setDirectoryGroupFilter(grp)}
-                          style={{
-                            padding:"4px 8px",
-                            borderRadius:6,
-                            fontSize:".7rem",
-                            fontWeight:700,
-                            cursor:"pointer",
-                            border: isActive ? "1px solid #2563EB" : "1px solid #CBD5E1",
-                            background: isActive ? "#2563EB" : "white",
-                            color: isActive ? "white" : "#334155"
-                          }}
-                        >
-                          {grp} ({count})
-                        </button>
-                      );
-                    })}
-
-                    {/* Remaining Groups Dropdown */}
-                    <select
-                      value={directoryGroupFilter}
-                      onChange={e => setDirectoryGroupFilter(e.target.value)}
-                      style={{
-                        padding:"4px 8px",
-                        borderRadius:6,
-                        border: uniqueGroups.slice(2).includes(directoryGroupFilter) ? "1px solid #2563EB" : "1px solid #CBD5E1",
-                        fontSize:".7rem",
-                        fontWeight:700,
-                        background: uniqueGroups.slice(2).includes(directoryGroupFilter) ? "#2563EB" : "white",
-                        color: uniqueGroups.slice(2).includes(directoryGroupFilter) ? "white" : "#0F172A",
-                        cursor:"pointer",
-                        outline:"none"
-                      }}
-                    >
-                      <option value="All">
-                        {uniqueGroups.length > 2 ? `+ ${uniqueGroups.length - 2} more groups...` : "More Groups..."}
-                      </option>
-                      {uniqueGroups.map(grp => {
-                        const count = globalGuests.filter(g => getContactGroups(g).includes(grp)).length;
-                        return (
-                          <option key={grp} value={grp}>
-                            👥 {grp} ({count})
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleExportDirectoryContacts(true)}
+                    style={{padding:"4px 10px",borderRadius:6,background:"#F0FDF4",border:"1px solid #86EFAC",color:"#166534",fontSize:".74rem",fontWeight:800,cursor:"pointer"}}
+                  >
+                    📥 Export Filtered
+                  </button>
                 </div>
               </div>
 
-              {/* Bulk Group Toolbar (when checkboxes selected) */}
+              {/* Bulk Actions Bar (when checkboxes selected) */}
               {selectedDirectoryGuestIds.length > 0 && (
-                <div style={{background:"#EFF6FF",border:"1.5px solid #3B82F6",borderRadius:10,padding:"8px 12px",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8,boxShadow:"0 2px 8px rgba(59,130,246,0.15)"}}>
-                  <div style={{fontSize:".78rem",color:"#1E40AF",fontWeight:800,display:"flex",alignItems:"center",gap:6}}>
-                    <span>🏷️</span> Assign Group to Selected (<strong>{selectedDirectoryGuestIds.length}</strong> contacts):
+                <div style={{background:"#EFF6FF",border:"1.5px solid #3B82F6",borderRadius:10,padding:"8px 12px",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+                  <div style={{fontSize:".78rem",color:"#1E40AF",fontWeight:800}}>
+                    ✓ <strong>{selectedDirectoryGuestIds.length}</strong> selected
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
                     <select
                       value={bulkGroupToAdd}
                       onChange={e => { setBulkGroupToAdd(e.target.value); if (e.target.value !== '__custom__') setCustomBulkGroupInput(''); }}
-                      style={{padding:"4px 8px",borderRadius:6,border:"1px solid #93C5FD",fontSize:".74rem",fontWeight:700,background:"white",color:"#1E3A8A"}}
+                      style={{padding:"5px 8px",borderRadius:6,border:"1px solid #93C5FD",fontSize:".75rem",fontWeight:700,background:"white",color:"#1E3A8A"}}
                     >
-                      <option value="">-- Choose Group --</option>
-                      {uniqueGroups.map(grp => (
-                        <option key={grp} value={grp}>👥 {grp}</option>
+                      <option value="">-- Assign Group --</option>
+                      {["CWC Member", "Trustee", "Education Committee", "Core Committee", "Special Guest", "Volunteer", ...uniqueGroups.filter(u => !["CWC Member", "Trustee", "Education Committee", "Core Committee", "Special Guest", "Volunteer"].includes(u))].map(grp => (
+                        <option key={grp} value={grp}>+ {grp}</option>
                       ))}
-                      <option value="__custom__">➕ + Type New Group...</option>
+                      <option value="__custom__">➕ + New Group...</option>
                     </select>
-                    {bulkGroupToAdd === '__custom__' && (
+                    {bulkGroupToAdd === "__custom__" && (
                       <input
                         type="text"
-                        placeholder="Enter group name..."
+                        placeholder="Group name..."
                         value={customBulkGroupInput}
                         onChange={e => setCustomBulkGroupInput(e.target.value)}
-                        style={{padding:"4px 8px",borderRadius:6,border:"1.5px solid #2563EB",fontSize:".74rem",width:140}}
+                        style={{padding:"5px 8px",borderRadius:6,border:"1px solid #93C5FD",fontSize:".75rem",width:120}}
                       />
                     )}
                     <button
                       type="button"
-                      disabled={applyingBulkGroup || (!bulkGroupToAdd && !customBulkGroupInput)}
-                      onClick={() => handleApplyBulkGroupToSelected()}
-                      style={{padding:"4px 10px",background:"#2563EB",color:"white",border:"none",borderRadius:6,fontSize:".74rem",fontWeight:800,cursor:"pointer",display:"flex",alignItems:"center",gap:4}}
+                      disabled={applyingBulkGroup || (!bulkGroupToAdd || (bulkGroupToAdd === "__custom__" && !customBulkGroupInput.trim()))}
+                      onClick={() => handleApplyBulkGroupToSelected(bulkGroupToAdd === "__custom__" ? customBulkGroupInput.trim() : bulkGroupToAdd)}
+                      style={{padding:"5px 11px",borderRadius:6,background:"#2563EB",color:"white",border:"none",fontSize:".75rem",fontWeight:800,cursor:"pointer"}}
                     >
-                      <span>✓</span> {applyingBulkGroup ? "Assigning..." : "Apply"}
+                      {applyingBulkGroup ? "Saving..." : "Apply Group"}
                     </button>
                     <button
                       type="button"
                       disabled={deletingBulkContacts}
                       onClick={handleBulkDeleteGlobalGuests}
-                      style={{padding:"4px 10px",background:"#FEF2F2",color:"#DC2626",border:"1px solid #FECACA",borderRadius:6,fontSize:".74rem",fontWeight:800,cursor:deletingBulkContacts?"wait":"pointer",display:"flex",alignItems:"center",gap:4}}
-                      title="Permanently delete selected contacts"
+                      style={{padding:"5px 11px",borderRadius:6,background:"#DC2626",color:"white",border:"none",fontSize:".75rem",fontWeight:800,cursor:deletingBulkContacts?"wait":"pointer"}}
                     >
-                      <span>🗑️</span> {deletingBulkContacts ? "Deleting..." : "Delete Selected"}
+                      🗑️ {deletingBulkContacts ? "Deleting..." : `Delete (${selectedDirectoryGuestIds.length})`}
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedDirectoryGuestIds([])}
-                      style={{padding:"4px 8px",background:"white",color:"#64748B",border:"1px solid #CBD5E1",borderRadius:6,fontSize:".72rem",fontWeight:700,cursor:"pointer"}}
+                      style={{padding:"5px 8px",borderRadius:6,background:"white",color:"#475569",border:"1px solid #CBD5E1",fontSize:".74rem",fontWeight:700,cursor:"pointer"}}
                     >
                       Clear
                     </button>
@@ -55179,206 +56041,245 @@ This cannot be undone.`)) return;
                 </div>
               )}
 
-              {/* Select All Row */}
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"2px 6px"}}>
-                <label style={{display:"flex",alignItems:"center",gap:6,fontSize:".74rem",fontWeight:800,color:"#475569",cursor:"pointer"}}>
-                  <input
-                    type="checkbox"
-                    checked={filteredDirectoryGuests.length > 0 && filteredDirectoryGuests.every(g => selectedDirectoryGuestIds.includes(g.id))}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        const allIds = filteredDirectoryGuests.map(g => g.id);
-                        setSelectedDirectoryGuestIds(prev => Array.from(new Set([...prev, ...allIds])));
-                      } else {
-                        const curFilteredIds = new Set(filteredDirectoryGuests.map(g => g.id));
-                        setSelectedDirectoryGuestIds(prev => prev.filter(id => !curFilteredIds.has(id)));
-                      }
-                    }}
-                    style={{cursor:"pointer",accentColor:"#2563EB"}}
-                  />
-                  <span>Select All Filtered ({filteredDirectoryGuests.length})</span>
-                </label>
-                {selectedDirectoryGuestIds.length > 0 && (
-                  <span style={{fontSize:".72rem",color:"#2563EB",fontWeight:800}}>
-                    {selectedDirectoryGuestIds.length} Selected
-                  </span>
-                )}
-              </div>
-
-              {/* Contacts Directory Cards List */}
-              <div style={{display:"flex",flexDirection:"column",gap:8,maxHeight:440,overflowY:"auto",paddingRight:4}}>
-                {filteredDirectoryGuests.length === 0 ? (
-                  <div style={{color:"#64748B",fontSize:".84rem",padding:24,textAlign:"center",background:"#FFFFFF",borderRadius:12,border:"1px dashed #CBD5E1"}}>
-                    No matching contacts found {directorySearch ? `for "${directorySearch}"` : `in "${directoryGroupFilter}"`}.
-                  </div>
-                ) : (
-                  filteredDirectoryGuests.map(g => {
-                    const cGroups = getContactGroups(g);
-                    const isExpanded = !!expandedCardGroups[g.id];
-                    const visibleGroups = isExpanded ? cGroups : cGroups.slice(0, 3);
-                    const hiddenCount = cGroups.length - visibleGroups.length;
-                    const resolvedV = (typeof resolveGuestVibhag === 'function' ? resolveGuestVibhag(g) : (g.vibhag || g['Vibhag'] || g['Vibhag New'])) || '';
-                    const initials = (g["Full Name"] || g.Name || "M").split(" ").map(w=>w[0]).filter(Boolean).slice(0,2).join("").toUpperCase();
-
-                    return (
-                      <div 
-                        key={g.id} 
-                        style={{
-                          padding:"10px 14px",
-                          border: selectedDirectoryGuestIds.includes(g.id) ? "1.5px solid #3B82F6" : "1px solid #E2E8F0",
-                          borderLeft: resolvedV ? "4px solid #16A34A" : "4px solid #94A3B8",
-                          borderRadius:12,
-                          background: selectedDirectoryGuestIds.includes(g.id) ? "#EFF6FF" : "#FFFFFF",
-                          display:"flex",
-                          flexDirection:"column",
-                          gap:6,
-                          boxShadow:"0 1px 3px rgba(0,0,0,0.03)"
-                        }}
+              {/* Clean Full-Width Table with Inline Editing */}
+              <div style={{flex:1,overflow:"auto",background:"white",borderRadius:12,border:"1px solid #E2E8F0",boxShadow:"0 1px 6px rgba(0,0,0,0.04)"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:".8rem",minWidth:760}}>
+                  <thead style={{position:"sticky",top:0,zIndex:5,background:"#0F172A",color:"white"}}>
+                    <tr>
+                      <th style={{padding:"10px 8px",width:34,textAlign:"center"}}>
+                        <input
+                          type="checkbox"
+                          checked={filteredDirectoryGuests.length > 0 && filteredDirectoryGuests.every(g => selectedDirectoryGuestIds.includes(g.id))}
+                          onChange={(e) => {
+                            if (e.target.checked) setSelectedDirectoryGuestIds(filteredDirectoryGuests.map(g => g.id));
+                            else setSelectedDirectoryGuestIds([]);
+                          }}
+                          style={{cursor:"pointer",width:15,height:15,accentColor:"#2563EB"}}
+                        />
+                      </th>
+                      <th
+                        onClick={() => setDirectorySortBy(prev => prev === "name_asc" ? "name_desc" : "name_asc")}
+                        style={{padding:"10px 10px",textAlign:"left",cursor:"pointer",userSelect:"none"}}
                       >
-                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10}}>
-                          <div style={{display:"flex",alignItems:"flex-start",gap:10,minWidth:0}}>
-                            <input
-                              type="checkbox"
-                              checked={selectedDirectoryGuestIds.includes(g.id)}
-                              onChange={(e) => {
-                                e.stopPropagation();
-                                setSelectedDirectoryGuestIds(prev => 
-                                  prev.includes(g.id) ? prev.filter(x => x !== g.id) : [...prev, g.id]
-                                );
-                              }}
-                              style={{marginTop:4,width:16,height:16,cursor:"pointer",accentColor:"#2563EB",flexShrink:0}}
-                            />
+                        Name & Role {directorySortBy === "name_asc" ? "▲" : directorySortBy === "name_desc" ? "▼" : ""}
+                      </th>
+                      <th style={{padding:"10px 10px",textAlign:"left",width:140}}>Mobile</th>
+                      <th
+                        onClick={() => setDirectorySortBy("vibhag_asc")}
+                        style={{padding:"10px 10px",textAlign:"left",width:185,cursor:"pointer",userSelect:"none"}}
+                      >
+                        Vibhag {directorySortBy === "vibhag_asc" ? "▲" : ""}
+                      </th>
+                      <th style={{padding:"10px 10px",textAlign:"left"}}>Groups</th>
+                      <th style={{padding:"10px 10px",textAlign:"right",width:155}}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredDirectoryGuests.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{padding:"40px 20px",textAlign:"center",color:"#64748B"}}>
+                          No contacts match your current search or filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredDirectoryGuests.map((g, idx) => {
+                        const dName = getGuestDisplayName(g);
+                        const dMob = getGuestMobile(g);
+                        const dDesig = getGuestDesig(g);
+                        const dVib = getGuestVibhag(g);
+                        const cGroups = getPureContactGroups(g);
+                        const isChecked = selectedDirectoryGuestIds.includes(g.id);
+                        const isInlineEditing = inlineEditGuestId === g.id;
+                        const incomplete = isGuestIncomplete(g);
 
-                            {/* Initials Avatar */}
-                            <div style={{width:32,height:32,borderRadius:"50%",background:"linear-gradient(135deg, #0D4B5E, #135D74)",color:"white",display:"flex",alignItems:"center",justifyContent:"center",fontSize:".74rem",fontWeight:800,flexShrink:0}}>
-                              {initials}
-                            </div>
-
-                            <div style={{minWidth:0}}>
-                              <div style={{fontWeight:800,color:"#0F172A",fontSize:".88rem",display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
-                                <span>{g["Full Name"] || g.Name}</span>
-                                {g.Designation && (
-                                  <span style={{fontSize:".7rem",fontWeight:700,color:"#0369A1",background:"#E0F2FE",padding:"1px 6px",borderRadius:4}}>
-                                    {g.Designation}
-                                  </span>
-                                )}
-                              </div>
-                              <div style={{fontSize:".74rem",color:"#64748B",marginTop:2,display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
-                                <span style={{fontWeight:600,color:"#334155"}}>📱 {g.Mobile || g['Mobile Number'] || "No Mobile"}</span>
-                                {resolvedV && !['general', 'cwc member', 'committee', 'trustee', 'general committee', 'unspecified', 'cwc', '-', 'blank', 'none', 'null'].includes(resolvedV.toLowerCase()) ? (
-                                  <span style={{background:"#F0FDF4",color:"#15803D",border:"1px solid #BBF7D0",padding:"1px 6px",borderRadius:4,fontSize:".68rem",fontWeight:800}}>
-                                    📍 {resolvedV}
-                                  </span>
-                                ) : (
-                                  <span style={{background:"#FFFBEB",color:"#B45309",border:"1px solid #FDE68A",padding:"1px 5px",borderRadius:4,fontSize:".65rem",fontWeight:700}}>
-                                    📍 No Vibhag Assigned
-                                  </span>
-                                )}
-                                {g.Address ? <span style={{color:"#94A3B8"}}>• 🏠 {g.Address}</span> : null}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Actions */}
-                          <div style={{display:"flex",gap:4,alignItems:"center",flexShrink:0}}>
-                            <button 
-                              type="button" 
-                              onClick={() => {
-                                const matchedV = typeof findOfficialVibhagMatch === 'function'
-                                  ? findOfficialVibhagMatch(
-                                      g['Vibhag_Name'] || g['Vibhag Name'] || g.vibhag || g['Vibhag'] || g['Vibhag New'] || resolvedV || '',
-                                      getStandardVibhagsList(C)
-                                    )
-                                  : (resolvedV || g.vibhag || g['Vibhag'] || "");
-                                const cleanMatchedV = (matchedV && !['general', 'cwc member', 'committee', 'trustee', 'general committee', 'unspecified', 'cwc', '-', 'blank', 'none', 'null'].includes(matchedV.toLowerCase())) ? matchedV : (resolvedV && !['general', 'cwc member', 'committee', 'trustee', 'general committee', 'unspecified', 'cwc', '-', 'blank', 'none', 'null'].includes(resolvedV.toLowerCase()) ? resolvedV : "");
-                                setEditingGuest(g);
-                                setGuestForm({
-                                  fullName: g["Full Name"] || g.Name || "",
-                                  mobile: g.Mobile || g["Mobile Number"] || "",
-                                  email: g.Email || "",
-                                  address: g.Address || "",
-                                  designation: g.Designation || "",
-                                  vibhag: cleanMatchedV,
-                                  group: cGroups.join(", "),
-                                  groups: cGroups
-                                });
-                              }} 
-                              style={{background:"#EFF6FF",border:"1px solid #BFDBFE",color:"#1D4ED8",fontSize:".72rem",fontWeight:800,cursor:"pointer",padding:"3px 8px",borderRadius:6}}
-                            >
-                              ✏️ Edit
-                            </button>
-                            <button 
-                              type="button" 
-                              onClick={()=>handleDeleteGlobalGuest(g)} 
-                              style={{background:"#FEF2F2",border:"1px solid #FECACA",color:"#DC2626",fontSize:".72rem",fontWeight:700,cursor:"pointer",padding:"3px 7px",borderRadius:6}}
-                              title="Delete from directory"
-                            >
-                              🗑️
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Multi-Group Badges */}
-                        <div style={{display:"flex",flexWrap:"wrap",gap:4,marginTop:2,alignItems:"center"}}>
-                          {visibleGroups.map((grp, k) => (
-                            <span 
-                              key={k} 
-                              style={{background:"#DCFCE7",color:"#15803D",padding:"2px 6px",borderRadius:6,fontSize:".66rem",fontWeight:700,border:"1px solid #86EFAC",display:"inline-flex",alignItems:"center",gap:3}}
-                            >
-                              <span onClick={() => setDirectoryGroupFilter(grp)} style={{cursor:"pointer"}} title={"Filter by " + grp}>👥 {grp}</span>
-                              <span 
-                                onClick={(e) => { e.stopPropagation(); handleQuickRemoveGroupFromContact(g, grp); }} 
-                                style={{cursor:"pointer",color:"#DC2626",fontWeight:800,fontSize:".65rem",marginLeft:2}} 
-                                title={"Remove " + grp + " from this contact"}
-                              >
-                                ✕
-                              </span>
-                            </span>
-                          ))}
-                          {hiddenCount > 0 && (
-                            <span 
-                              onClick={() => setExpandedCardGroups(prev => ({ ...prev, [g.id]: true }))}
-                              style={{background:"#FEF3C7",color:"#92400E",border:"1px solid #FDE68A",padding:"2px 6px",borderRadius:6,fontSize:".66rem",fontWeight:800,cursor:"pointer"}}
-                              title="Click to view all groups"
-                            >
-                              +{hiddenCount} more...
-                            </span>
-                          )}
-                          {isExpanded && cGroups.length > 3 && (
-                            <span 
-                              onClick={() => setExpandedCardGroups(prev => ({ ...prev, [g.id]: false }))}
-                              style={{background:"#F1F5F9",color:"#64748B",border:"1px solid #CBD5E1",padding:"2px 6px",borderRadius:6,fontSize:".66rem",fontWeight:700,cursor:"pointer"}}
-                            >
-                              Collapse ▴
-                            </span>
-                          )}
-
-                          {/* Inline Tag Group Dropdown */}
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === '__new__') {
-                                const customName = prompt("Enter new contact group name (e.g. Vibhag Pramukh, Core Committee):");
-                                if (customName && customName.trim()) handleQuickAddGroupToContact(g, customName.trim());
-                              } else if (val) {
-                                handleQuickAddGroupToContact(g, val);
-                              }
+                        return (
+                          <tr
+                            key={g.id || idx}
+                            style={{
+                              borderBottom:"1px solid #F1F5F9",
+                              background: isInlineEditing ? "#FFFBEB" : isChecked ? "#EFF6FF" : incomplete ? "#FEFCE8" : (idx % 2 === 0 ? "white" : "#FAFAFA")
                             }}
-                            style={{fontSize:".65rem",fontWeight:700,padding:"1px 4px",borderRadius:4,border:"1px dashed #93C5FD",background:"#F0F9FF",color:"#0369A1",cursor:"pointer"}}
-                            title="Quick tag this contact with a group"
                           >
-                            <option value="">➕ Tag Group...</option>
-                            {uniqueGroups.filter(grp => !cGroups.includes(grp)).map(grp => (
-                              <option key={grp} value={grp}>+ {grp}</option>
-                            ))}
-                            <option value="__new__">➕ + New Group...</option>
-                          </select>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+                            <td style={{padding:"8px",textAlign:"center"}}>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) setSelectedDirectoryGuestIds(prev => [...prev, g.id]);
+                                  else setSelectedDirectoryGuestIds(prev => prev.filter(id => id !== g.id));
+                                }}
+                                style={{cursor:"pointer",width:15,height:15,accentColor:"#2563EB"}}
+                              />
+                            </td>
+
+                            {/* Name & Designation */}
+                            <td style={{padding:"8px 10px"}}>
+                              {isInlineEditing ? (
+                                <div style={{display:"flex",flexDirection:"column",gap:4}}>
+                                  <input
+                                    type="text"
+                                    value={inlineEditDraft.fullName}
+                                    onChange={e => setInlineEditDraft(prev => ({ ...prev, fullName: e.target.value }))}
+                                    onKeyDown={e => { if (e.key === "Enter") handleSaveInlineGuest(g); }}
+                                    placeholder="Full Name"
+                                    style={{padding:"5px 8px",borderRadius:6,border:"1.5px solid #2563EB",fontSize:".8rem",fontWeight:700}}
+                                  />
+                                  <input
+                                    type="text"
+                                    value={inlineEditDraft.designation}
+                                    onChange={e => setInlineEditDraft(prev => ({ ...prev, designation: e.target.value }))}
+                                    onKeyDown={e => { if (e.key === "Enter") handleSaveInlineGuest(g); }}
+                                    placeholder="Designation / Role"
+                                    style={{padding:"4px 8px",borderRadius:6,border:"1px solid #CBD5E1",fontSize:".74rem"}}
+                                  />
+                                </div>
+                              ) : (
+                                <div>
+                                  <div style={{fontWeight:800,color:dName ? "#0F172A" : "#D97706",fontStyle:dName ? "normal" : "italic"}}>
+                                    {dName || "(Unnamed Contact)"}
+                                  </div>
+                                  {dDesig && <div style={{fontSize:".72rem",color:"#64748B",marginTop:1}}>{dDesig}</div>}
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Mobile */}
+                            <td style={{padding:"8px 10px",fontFamily:"monospace"}}>
+                              {isInlineEditing ? (
+                                <input
+                                  type="tel"
+                                  value={inlineEditDraft.mobile}
+                                  onChange={e => setInlineEditDraft(prev => ({ ...prev, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                                  onKeyDown={e => { if (e.key === "Enter") handleSaveInlineGuest(g); }}
+                                  placeholder="10-digit mobile"
+                                  maxLength={10}
+                                  style={{padding:"5px 8px",borderRadius:6,border:"1.5px solid #2563EB",fontSize:".8rem",fontWeight:700,width:115,fontFamily:"monospace"}}
+                                />
+                              ) : dMob ? (
+                                <span style={{fontWeight:700,color:"#0F172A"}}>+91 {dMob}</span>
+                              ) : (
+                                <span style={{fontSize:".72rem",color:"#B45309",background:"#FEF3C7",padding:"2px 6px",borderRadius:5,fontWeight:700,fontFamily:"inherit"}}>No Mobile</span>
+                              )}
+                            </td>
+
+                            {/* Vibhag */}
+                            <td style={{padding:"8px 10px"}}>
+                              {isInlineEditing ? (
+                                <select
+                                  value={inlineEditDraft.vibhag}
+                                  onChange={e => setInlineEditDraft(prev => ({ ...prev, vibhag: e.target.value }))}
+                                  style={{padding:"5px 6px",borderRadius:6,border:"1.5px solid #2563EB",fontSize:".75rem",fontWeight:700,width:"100%",maxWidth:175,background:"white"}}
+                                >
+                                  <option value="">-- No Vibhag --</option>
+                                  {officialVibhags.map(v => <option key={v} value={v}>{v}</option>)}
+                                </select>
+                              ) : dVib ? (
+                                <span style={{fontSize:".73rem",fontWeight:700,color:"#0369A1",background:"#E0F2FE",padding:"2px 7px",borderRadius:6}}>📍 {dVib}</span>
+                              ) : (
+                                <span style={{fontSize:".72rem",color:"#94A3B8"}}>—</span>
+                              )}
+                            </td>
+
+                            {/* Groups */}
+                            <td style={{padding:"8px 10px"}}>
+                              <div style={{display:"flex",flexWrap:"wrap",gap:4,alignItems:"center"}}>
+                                {cGroups.map((grp, k) => (
+                                  <span key={k} style={{background:"#DCFCE7",color:"#15803D",padding:"2px 6px",borderRadius:6,fontSize:".68rem",fontWeight:700,border:"1px solid #86EFAC",display:"inline-flex",alignItems:"center",gap:3}}>
+                                    <span>{grp}</span>
+                                    <span onClick={() => handleQuickRemoveGroupFromContact(g, grp)} style={{cursor:"pointer",color:"#DC2626",fontWeight:800}} title="Remove group">✕</span>
+                                  </span>
+                                ))}
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === '__new__') {
+                                      const customName = prompt("Enter new group name:");
+                                      if (customName && customName.trim()) handleQuickAddGroupToContact(g, customName.trim());
+                                    } else if (val) {
+                                      handleQuickAddGroupToContact(g, val);
+                                    }
+                                  }}
+                                  style={{fontSize:".68rem",fontWeight:700,padding:"2px 4px",borderRadius:5,border:"1px dashed #93C5FD",background:"#F0F9FF",color:"#0369A1",cursor:"pointer"}}
+                                >
+                                  <option value="">+ Tag</option>
+                                  {Array.from(new Set(["CWC Member", "Trustee", "Education Committee", "Core Committee", "Special Guest", "Volunteer", ...uniqueGroups])).filter(grp => !cGroups.includes(grp)).map(grp => <option key={grp} value={grp}>+ {grp}</option>)}
+                                  <option value="__new__">+ New Group...</option>
+                                </select>
+                              </div>
+                            </td>
+
+                            {/* Actions */}
+                            <td style={{padding:"8px 10px",textAlign:"right",whiteSpace:"nowrap"}}>
+                              {isInlineEditing ? (
+                                <div style={{display:"inline-flex",gap:4}}>
+                                  <button
+                                    type="button"
+                                    disabled={savingInlineGuest}
+                                    onClick={() => handleSaveInlineGuest(g)}
+                                    style={{background:"#15803D",color:"white",border:"none",padding:"4px 9px",borderRadius:6,fontSize:".74rem",fontWeight:800,cursor:"pointer"}}
+                                  >
+                                    {savingInlineGuest ? "..." : "💾 Save"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineEditGuestId(null)}
+                                    style={{background:"#F1F5F9",color:"#475569",border:"1px solid #CBD5E1",padding:"4px 7px",borderRadius:6,fontSize:".74rem",fontWeight:700,cursor:"pointer"}}
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              ) : (
+                                <div style={{display:"inline-flex",gap:4}}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlineEditGuestId(g.id);
+                                      setInlineEditDraft({ fullName: dName, mobile: dMob, designation: dDesig, vibhag: dVib });
+                                    }}
+                                    style={{background:"#EFF6FF",border:"1px solid #BFDBFE",color:"#1D4ED8",fontSize:".72rem",fontWeight:800,cursor:"pointer",padding:"4px 8px",borderRadius:6}}
+                                    title="Quick edit right in this row"
+                                  >
+                                    ✏️ Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingGuest(g);
+                                      setShowDirectoryFormPanel(true);
+                                      setGuestForm({
+                                        fullName: dName,
+                                        mobile: dMob,
+                                        email: g.Email || "",
+                                        address: g.Address || "",
+                                        designation: dDesig,
+                                        vibhag: dVib,
+                                        group: cGroups.join(", "),
+                                        groups: cGroups
+                                      });
+                                    }}
+                                    style={{background:"#F8FAFC",border:"1px solid #CBD5E1",color:"#475569",fontSize:".72rem",fontWeight:700,cursor:"pointer",padding:"4px 7px",borderRadius:6}}
+                                    title="Open full form (address, email, etc.)"
+                                  >
+                                    📝
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteGlobalGuest(g)}
+                                    style={{background:"#FEF2F2",border:"1px solid #FECACA",color:"#DC2626",fontSize:".72rem",fontWeight:700,cursor:"pointer",padding:"4px 7px",borderRadius:6}}
+                                    title="Delete from directory"
+                                  >
+                                    🗑️
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -55930,1177 +56831,871 @@ This cannot be undone.`)) return;
                ← Back to Workspaces
            </button>
         </div>
-        <div style={{display:"flex",flexDirection:mob?"column":"row",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20,gap:16}}>
-          <div>
-            <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
-              <h2 style={{fontFamily:"'Playfair Display',serif",color:"var(--dt)",margin:0}}>Letters & Certificates Console</h2>
-              <select
-                value={selectedEventId || ""}
-                onChange={(e) => {
-                  if (e.target.value === "__directory__") {
-                    setShowGlobalGuestsModal(true);
-                  } else {
-                    setSelectedEventId(e.target.value || null);
-                    setPreviewCertUrl(null);
-                  }
-                }}
-                style={{padding:"5px 10px",borderRadius:8,border:"1.5px solid #0D4B5E",fontSize:".8rem",fontWeight:700,background:"#F0FDF4",color:"#0D4B5E",cursor:"pointer"}}
-                title="Switch Workspace"
-              >
-                {inviteEvents.map(ev => (
-                  <option key={ev.id} value={ev.id}>📁 {ev.title || "Workspace"}</option>
-                ))}
-              </select>
-            </div>
-            <p style={{fontSize:".85rem",color:"var(--mu)",marginTop:4}}>Manage, release, and broadcast official documents for: <strong>{activeEvent.title}</strong></p>
-          </div>
-          <div style={{display:"flex",gap:10,width:mob?"100%":"auto",flexWrap:"wrap",alignItems:"center"}}>
-            <button 
-              onClick={() => setShowGlobalGuestsModal(true)} 
-              style={{padding:"8px 14px",borderRadius:8,fontSize:".85rem",fontWeight:700,display:"flex",alignItems:"center",gap:6,background:"white",border:"1.5px solid var(--dt)",color:"var(--dt)",cursor:"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.05)",whiteSpace:"nowrap"}}
-              title="Open master contact & guest directory"
-            >
-              <span>👥</span> Directory ({globalGuests.length})
-            </button>
-            <button 
-              onClick={handleOpenPicker}
-              style={{
-                padding:"8px 14px",
-                borderRadius:8,
-                fontSize:".85rem",
-                fontWeight:700,
-                display:"flex",
-                alignItems:"center",
-                gap:6,
-                background:"#FEF3C7",
-                border:"1.5px solid #F59E0B",
-                color:"#92400E",
-                cursor:"pointer",
-                boxShadow:"0 2px 8px rgba(245,158,11,0.2)",
-                whiteSpace:"nowrap"
-              }}
-              title="Search and inspect any member dashboard without OTP"
-            >
-              <span>👥</span> Check Member Dashboard
-            </button>
-            <button onClick={() => setShowWorkspaceTplModal(true)} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:700,display:"flex",alignItems:"center",gap:6,background:"#F0FDF4",border:"1px solid #86EFAC",color:"#15803D",cursor:"pointer",boxShadow:"0 2px 8px rgba(21,128,61,0.15)",whiteSpace:"nowrap"}}>
-              📝 Workspace WhatsApp Templates ({((activeEvent?.whatsAppTemplates && activeEvent.whatsAppTemplates.length > 0) ? activeEvent.whatsAppTemplates.length : 3)})
-            </button>
-
-            <button 
-              onClick={async () => {
-                setLoadingDonations(true);
-                setShowImportDonorsModal(true);
-                try {
-                  const token = auth?.idToken || localStorage.getItem("trustPublicAuthToken") || "";
-                  const dons = await fbFetchDonations(token);
-                  setAllDonationsList(dons || []);
-                } catch(e) {
-                  console.error(e);
-                } finally {
-                  setLoadingDonations(false);
-                }
-              }} 
-              style={{
-                padding:"8px 16px",
-                borderRadius:8,
-                fontSize:".85rem",
-                fontWeight:800,
-                display:"flex",
-                alignItems:"center",
-                gap:6,
-                background:"linear-gradient(135deg, #15803D, #166534)",
-                color:"white",
-                border:"none",
-                cursor:"pointer",
-                boxShadow:"0 2px 8px rgba(22,101,52,0.2)",
-                whiteSpace:"nowrap"
-              }}
-              title="Import verified donors from Donations database"
-            >
-              <span>💰</span> Import Donors ({activeEvent?.isDonorWorkspace ? "Live Sync" : "From DB"})
-            </button>
-            <button onClick={() => setShowImportContactGroupModal(true)} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:800,display:"flex",alignItems:"center",gap:6,background:"linear-gradient(135deg, #0D4B5E, #135D74)",color:"white",border:"none",cursor:"pointer",boxShadow:"0 2px 8px rgba(13,75,94,0.2)",whiteSpace:"nowrap"}}>
-              <span>👥</span> Import Contact Group ({Array.from(new Set(globalGuests.map(g => g.Group || g.Category || g.Vibhag || "General Committee"))).length})
-            </button>
-            <button onClick={() => setShowImportGuestModal(true)} style={{padding:"8px 14px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"white",border:"1px solid var(--bd)",color:"var(--dt)",cursor:"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.05)",whiteSpace:"nowrap"}}>
-              + Single Guest
-            </button>
-            <button onClick={() => {
-              setMappingForm({
-                fullName: activeEvent?.guestMapping?.fullName || "Full Name",
-                designation: activeEvent?.guestMapping?.designation || "Designation",
-                mobile: activeEvent?.guestMapping?.mobile || "Mobile",
-                email: activeEvent?.guestMapping?.email || "Email",
-                address: activeEvent?.guestMapping?.address || "Address"
-              });
-              setShowMappingModal(true);
-            }} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"white",border:"1px solid var(--bd)",color:"var(--dt)",cursor:"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.05)",whiteSpace:"nowrap"}}>
-              ⚙️ Field Mapping
-            </button>
-            <button onClick={handleRefresh} disabled={refreshing || releasingAll || downloadingBulk || downloadingEnvelopes} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"white",border:"1px solid var(--bd)",color:"var(--dt)",cursor:(refreshing || releasingAll || downloadingBulk || downloadingEnvelopes)?"wait":"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.05)",whiteSpace:"nowrap"}}>
-              {refreshing ? "..." : "↻"} Refresh
-            </button>
-            <button onClick={handleReleaseAll} disabled={releasingAll || refreshing || downloadingBulk || downloadingEnvelopes} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"var(--dt)",color:"white",border:"none",cursor:(releasingAll || refreshing || downloadingBulk || downloadingEnvelopes)?"wait":"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.1)",whiteSpace:"nowrap"}}>
-              {releasingAll ? "Releasing..." : "📢 Release All"}
-            </button>
-            <button onClick={() => {
-              const targetList = selectedIds.length > 0
-                ? filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID']))
-                : filteredRegs;
-              if (targetList.length === 0) return alert("No approved invitees selected or available to send.");
-              setShowBulkWhatsAppModal(true);
-            }} style={{
-              padding:"8px 18px",
-              borderRadius:8,
-              fontSize:".85rem",
-              fontWeight:800,
-              display:"flex",
-              alignItems:"center",
-              gap:6,
-              background: selectedIds.length > 0 ? "linear-gradient(135deg, #15803D, #166534)" : "#25D366",
-              color:"white",
-              border:"none",
-              cursor:"pointer",
-              boxShadow:"0 2px 8px rgba(37,211,102,0.35)",
-              whiteSpace:"nowrap"
-            }}>
-              <span>🚀</span> Send All WhatsApp {selectedIds.length > 0 ? `(${selectedIds.length} Selected)` : `(${filteredRegs.length})`}
-            </button>
-            {selectedIds.length > 0 && (
-              <button 
-                type="button"
-                onClick={handleBulkDeleteWorkspaceContacts} 
-                disabled={deletingBulkContacts} 
-                style={{
-                  padding:"8px 16px",
-                  borderRadius:8,
-                  fontSize:".85rem",
-                  fontWeight:800,
-                  display:"flex",
-                  alignItems:"center",
-                  gap:6,
-                  background:"#DC2626",
-                  color:"white",
-                  border:"none",
-                  cursor:deletingBulkContacts ? "wait" : "pointer",
-                  boxShadow:"0 2px 8px rgba(220,38,38,0.3)",
-                  whiteSpace:"nowrap"
-                }}
-                title={`Delete ${selectedIds.length} selected contacts`}
-              >
-                <span>🗑️</span> {deletingBulkContacts ? "Deleting..." : `Delete Selected (${selectedIds.length})`}
-              </button>
-            )}
-            <button onClick={handleBulkDownload} disabled={downloadingBulk || releasingAll || refreshing || downloadingEnvelopes} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"var(--sf)",color:"white",border:"none",cursor:(downloadingBulk || releasingAll || refreshing || downloadingEnvelopes)?"wait":"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.1)",whiteSpace:"nowrap"}}>
-              {downloadingBulk ? `Generating ZIP (${downloadProgress}/${filteredRegs.length})...` : "📦 Bulk Download ZIP"}
-            </button>
-            <button onClick={handleBulkDownloadEnvelopes} disabled={downloadingEnvelopes || downloadingBulk || releasingAll || refreshing} style={{padding:"8px 16px",borderRadius:8,fontSize:".85rem",fontWeight:600,display:"flex",alignItems:"center",gap:6,background:"#2E7D32",color:"white",border:"none",cursor:(downloadingEnvelopes || downloadingBulk || releasingAll || refreshing)?"wait":"pointer",boxShadow:"0 2px 8px rgba(0,0,0,0.1)",whiteSpace:"nowrap"}}>
-              {downloadingEnvelopes ? "Generating Envelopes..." : "✉️ Print Envelopes"}
-            </button>
-            <button 
-              type="button"
-              onClick={() => {
-                setTplModalMode("envelope");
-                setSelectedPdfTplId(currentDocTpl?.id || "invite");
-                setShowWorkspaceTplModal(true);
-              }} 
-              style={{
-                padding:"8px 14px",
-                borderRadius:8,
-                fontSize:".85rem",
-                fontWeight:700,
-                display:"flex",
-                alignItems:"center",
-                gap:5,
-                background:"#F0FDF4",
-                border:"1.5px solid #86EFAC",
-                color:"#166534",
-                cursor:"pointer",
-                boxShadow:"0 2px 8px rgba(22,101,52,0.12)",
-                whiteSpace:"nowrap"
-              }}
-              title={`Open Envelope Template Editor for ${currentDocTpl?.name || 'this sub-workspace'}`}
-            >
-              <span>✉️</span> Envelope Editor
-            </button>
-          </div>
-        </div>
-
-        <div style={{marginBottom: 16, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap"}}>
-          <input type="text" placeholder="Search students/guests..." value={searchQuery} onChange={e=>setSearchQuery(e.target.value)} style={{padding:"8px 12px",borderRadius:8,border:"1px solid var(--bd)",fontSize:".85rem",width:240,outline:"none",fontFamily:"inherit"}} />
-          
-{(() => {
-            const basePool = inviteRegs.filter(r => {
-              if (!searchQuery) return true;
-              const q = searchQuery.toLowerCase();
-              return Object.values(r).some(v => String(v).toLowerCase().includes(q));
-            });
-
-            const activeDocId = currentDocTpl?.id || 'invite';
-            const cOpened = basePool.filter(r => r.passOpenCount && r.passOpenCount > 0).length;
-            const cUnopened = basePool.filter(r => !r.passOpenCount || r.passOpenCount === 0).length;
-            const cReleased = basePool.filter(r => getDocReleaseStatus(r, activeDocId).isReleased).length;
-            const cPendingRel = basePool.filter(r => !getDocReleaseStatus(r, activeDocId).isReleased && !getDocReleaseStatus(r, activeDocId).isHeld).length;
-
-            const cEnvPrinted = basePool.filter(r => isRecordEnvelopePrinted(r, activeDocId)).length;
-            const cEnvPending = basePool.length - cEnvPrinted;
-            const isAnyFilterActive = inviteOpenPillFilter !== null || inviteReleasePillFilter !== null || envelopePillFilter !== null;
-
-            return (
-              <div style={{display:"flex",alignItems:"center",gap:6,background:"#F8FAFC",padding:"4px 8px",borderRadius:10,border:"1.5px solid #CBD5E1",flexWrap:"wrap"}}>
-                <span style={{fontSize:".75rem",fontWeight:800,color:"#334155",display:"flex",alignItems:"center",gap:3}}>
-                  <span>🎯</span> Filter Rows:
-                </span>
-                
-                {/* Opened Pill */}
-                <button
-                  type="button"
-                  onClick={() => setInviteOpenPillFilter(prev => prev === "opened" ? null : "opened")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: inviteOpenPillFilter === "opened" ? "2px solid #1E40AF" : "1px solid #BFDBFE",
-                    background: inviteOpenPillFilter === "opened" ? "#1D4ED8" : "#EFF6FF",
-                    color: inviteOpenPillFilter === "opened" ? "white" : "#1D4ED8",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: inviteOpenPillFilter === "opened" ? "0 2px 6px rgba(29,78,216,0.35)" : "none"
-                  }}
-                  title={inviteOpenPillFilter === "opened" ? "Click to remove filter" : "Filter ONLY invitees who have opened their pass"}
-                >
-                  <span>👁️</span> Opened ({cOpened}) {inviteOpenPillFilter === "opened" && "✓"}
-                </button>
-
-                {/* Unopened Pill */}
-                <button
-                  type="button"
-                  onClick={() => setInviteOpenPillFilter(prev => prev === "unopened" ? null : "unopened")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: inviteOpenPillFilter === "unopened" ? "2px solid #475569" : "1px solid #CBD5E1",
-                    background: inviteOpenPillFilter === "unopened" ? "#475569" : "white",
-                    color: inviteOpenPillFilter === "unopened" ? "white" : "#64748B",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: inviteOpenPillFilter === "unopened" ? "0 2px 6px rgba(71,85,105,0.35)" : "none"
-                  }}
-                  title={inviteOpenPillFilter === "unopened" ? "Click to remove filter" : "Filter ONLY invitees who have NOT opened their pass"}
-                >
-                  <span>⚪</span> Unopened ({cUnopened}) {inviteOpenPillFilter === "unopened" && "✓"}
-                </button>
-
-                <span style={{color:"#CBD5E1",fontSize:".8rem",margin:"0 2px"}}>|</span>
-
-                {/* Released Pill */}
-                <button
-                  type="button"
-                  onClick={() => setInviteReleasePillFilter(prev => prev === "released" ? null : "released")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: inviteReleasePillFilter === "released" ? "2px solid #15803D" : "1px solid #BBF7D0",
-                    background: inviteReleasePillFilter === "released" ? "#15803D" : "#F0FDF4",
-                    color: inviteReleasePillFilter === "released" ? "white" : "#166534",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: inviteReleasePillFilter === "released" ? "0 2px 6px rgba(21,128,61,0.35)" : "none"
-                  }}
-                  title={inviteReleasePillFilter === "released" ? "Click to remove filter" : "Filter ONLY released invite letters"}
-                >
-                  <span>📢</span> Released ({cReleased}) {inviteReleasePillFilter === "released" && "✓"}
-                </button>
-
-                {/* Pending Release Pill */}
-                <button
-                  type="button"
-                  onClick={() => setInviteReleasePillFilter(prev => prev === "pending" ? null : "pending")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: inviteReleasePillFilter === "pending" ? "2px solid #D97706" : "1px solid #FDE68A",
-                    background: inviteReleasePillFilter === "pending" ? "#D97706" : "#FFFBEB",
-                    color: inviteReleasePillFilter === "pending" ? "white" : "#92400E",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: inviteReleasePillFilter === "pending" ? "0 2px 6px rgba(217,119,6,0.35)" : "none"
-                  }}
-                  title={inviteReleasePillFilter === "pending" ? "Click to remove filter" : "Filter ONLY pending release invite letters"}
-                >
-                  <span>⏳</span> Pending ({cPendingRel}) {inviteReleasePillFilter === "pending" && "✓"}
-                </button>
-
-                <span style={{color:"#CBD5E1",fontSize:".8rem",margin:"0 2px"}}>|</span>
-
-                {/* Envelope Printed Pill */}
-                <button
-                  type="button"
-                  onClick={() => setEnvelopePillFilter(prev => prev === "printed" ? null : "printed")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: envelopePillFilter === "printed" ? "2px solid #15803D" : "1px solid #BBF7D0",
-                    background: envelopePillFilter === "printed" ? "#15803D" : "#F0FDF4",
-                    color: envelopePillFilter === "printed" ? "white" : "#15803D",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: envelopePillFilter === "printed" ? "0 2px 6px rgba(21,128,61,0.35)" : "none"
-                  }}
-                  title="Filter ONLY contacts whose envelopes have been printed"
-                >
-                  <span>✉️✓</span> Printed ({cEnvPrinted}) {envelopePillFilter === "printed" && "✓"}
-                </button>
-
-                {/* Envelope Pending Pill */}
-                <button
-                  type="button"
-                  onClick={() => setEnvelopePillFilter(prev => prev === "pending" ? null : "pending")}
-                  style={{
-                    padding: "4px 9px",
-                    borderRadius: 6,
-                    border: envelopePillFilter === "pending" ? "2px solid #B45309" : "1px solid #FDE68A",
-                    background: envelopePillFilter === "pending" ? "#B45309" : "#FFFBEB",
-                    color: envelopePillFilter === "pending" ? "white" : "#B45309",
-                    fontSize: ".74rem",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    boxShadow: envelopePillFilter === "pending" ? "0 2px 6px rgba(180,83,9,0.35)" : "none"
-                  }}
-                  title="Filter ONLY contacts whose envelopes are pending print"
-                >
-                  <span>✉️⏳</span> Env Pending ({cEnvPending}) {envelopePillFilter === "pending" && "✓"}
-                </button>
-
-                {/* Reset Filters */}
-                {isAnyFilterActive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInviteOpenPillFilter(null);
-                      setInviteReleasePillFilter(null);
-                      setEnvelopePillFilter(null);
-                    }}
-                    style={{
-                      padding: "4px 8px",
-                      borderRadius: 6,
-                      border: "1px solid #FECACA",
-                      background: "#FEF2F2",
-                      color: "#DC2626",
-                      fontSize: ".72rem",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                      marginLeft: 4
-                    }}
-                    title="Clear all active filters"
-                  >
-                    ✕ Reset ({filteredRegs.length} shown)
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* Document Template Tabs Bar with Inline Placement Dropdowns on Each Tab */}
-        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16,borderBottom:"2px solid #CBD5E1",paddingBottom:10,overflowX:"auto",flexWrap:"wrap"}}>
-          <div style={{fontSize:".78rem",fontWeight:800,color:"#334155",textTransform:"uppercase",display:"flex",alignItems:"center",gap:4,marginRight:4}}>
-            <span>📑</span> TEMPLATES & PASSES:
-          </div>
-          
-          {availableDocTemplates.map(tab => {
-            const isActive = tab.id === (currentDocTpl?.id || 'invite');
-            return (
-              <div
-                key={tab.id}
-                onClick={() => {
-                  setActiveDocType(tab.id);
-                  setPreviewCertUrl(null);
-                  setPreviewCertRegId(null);
-                }}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "10px",
-                  border: isActive ? "2.5px solid #15803D" : "1.5px solid #CBD5E1",
-                  background: isActive ? "#F0FDF4" : "white",
-                  color: isActive ? "#15803D" : "#334155",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                  boxShadow: isActive ? "0 3px 10px rgba(21,128,61,0.18)" : "0 1px 3px rgba(0,0,0,0.04)",
-                  minWidth: 175,
-                  transition: "all 0.15s"
-                }}
-              >
-                {/* Tab Header */}
-                <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
-                  <div style={{display:"flex",alignItems:"center",gap:6}}>
-                    <span style={{fontSize:"1.1rem"}}>{tab.icon || '📄'}</span>
-                    <strong style={{fontSize:".86rem",color: isActive ? "#15803D" : "#0F172A"}}>{tab.name}</strong>
-                  </div>
-                  <div style={{display:"flex",alignItems:"center",gap:4}}>
-                    {tab.bgUrl ? (
-                      <span style={{fontSize:".65rem",background:"#DCFCE7",color:"#15803D",padding:"1px 5px",borderRadius:4,fontWeight:800}}>
-                        ✓ Configured
-                      </span>
-                    ) : (
-                      <span style={{fontSize:".65rem",background:"#FEF3C7",color:"#B45309",padding:"1px 5px",borderRadius:4,fontWeight:800}}>
-                        ⚠️ Needs Image
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveDocType(tab.id);
-                        setSelectedPdfTplId(tab.id);
-                        setTplModalMode("pdf");
-                        setShowWorkspaceTplModal(true);
-                      }}
-                      style={{
-                        background: "#0D4B5E",
-                        color: "white",
-                        border: "none",
-                        borderRadius: 4,
-                        padding: "2px 7px",
-                        fontSize: ".68rem",
-                        fontWeight: 800,
-                        cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 2
-                      }}
-                      title={`Upload background & configure drag/drop fields for "${tab.name}"`}
-                    >
-                      ⚙️ Configure
-                    </button>
-                    {tab.customTpl && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!window.confirm(`Are you sure you want to permanently delete sub-workspace / template "${tab.name}"?`)) return;
-                          const updatedTpls = (activeEvent.pdfTemplates || []).filter(t => t.id !== tab.id);
-                          const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                          const updatedC = { ...C, events: updatedEvents };
-                          if (setC) setC(updatedC);
-                          fbSave(updatedC, auth?.idToken);
-                          if (activeDocType === tab.id) {
-                            setActiveDocType('invite');
-                          }
-                          alert(`✅ Sub-workspace / template "${tab.name}" deleted successfully.`);
-                        }}
-                        style={{
-                          background: "#FEE2E2",
-                          border: "1px solid #FECACA",
-                          color: "#DC2626",
-                          borderRadius: 4,
-                          padding: "2px 6px",
-                          fontSize: ".68rem",
-                          fontWeight: 800,
-                          cursor: "pointer",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 2
-                        }}
-                        title={`Delete sub-workspace "${tab.name}"`}
-                      >
-                        ✕ Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Inline Placement Dropdown / Tag directly inside each tab */}
-                <div style={{marginTop: 2}}>
-                  {tab.id === 'invite' ? (
-                    <span style={{fontSize:".68rem",fontWeight:700,color:"#D2691E",background:"#FFF7ED",padding:"2px 6px",borderRadius:4,border:"1px solid #FFEDD5",display:"inline-block"}}>
-                      📍 Portal: 💌 Special Invites
-                    </span>
-                  ) : tab.id === 'cert' ? (
-                    <span style={{fontSize:".68rem",fontWeight:700,color:"#15803D",background:"#DCFCE7",padding:"2px 6px",borderRadius:4,border:"1px solid #BBF7D0",display:"inline-block"}}>
-                      📍 Portal: 🎓 Education Awards
-                    </span>
-                  ) : (
-                    <div style={{display:"flex",flexDirection:"column",gap:4}}>
-                      <div style={{display:"flex",alignItems:"center",gap:4}}>
-                        <span style={{fontSize:".68rem",fontWeight:800,color:"#475569"}}>📍 Portal:</span>
-                        <select
-                          value={tab.customTpl?.targetSection || "invites"}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            const newSection = e.target.value;
-                            const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === tab.id ? { ...t, targetSection: newSection } : t);
-                            const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                            const updatedC = { ...C, events: updatedEvents };
-                            if (setC) setC(updatedC);
-                            fbSave(updatedC, auth?.idToken);
-                          }}
-                          style={{
-                            fontSize: ".7rem",
-                            fontWeight: 800,
-                            padding: "2px 6px",
-                            borderRadius: 4,
-                            border: "1.5px solid #2563EB",
-                            background: (tab.customTpl?.targetSection === 'awards') ? "#F0FDF4" : "#FFF7ED",
-                            color: (tab.customTpl?.targetSection === 'awards') ? "#15803D" : "#D2691E",
-                            cursor: "pointer"
-                          }}
-                        >
-                          <option value="invites">💌 Special Invites</option>
-                          <option value="awards">🎓 Education Awards</option>
-                        </select>
-                      </div>
-
-                      <div style={{display:"flex",alignItems:"center",gap:4}}>
-                        <span style={{fontSize:".68rem",fontWeight:800,color:"#1E293B"}}>👥 Audience:</span>
-                        <select
-                          value={tab.customTpl?.targetAudience || "assigned"}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            const newAudience = e.target.value;
-                            const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === tab.id ? { ...t, targetAudience: newAudience } : t);
-                            const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                            const updatedC = { ...C, events: updatedEvents };
-                            if (setC) setC(updatedC);
-                            fbSave(updatedC, auth?.idToken);
-                          }}
-                          style={{
-                            fontSize: ".68rem",
-                            fontWeight: 800,
-                            padding: "2px 4px",
-                            borderRadius: 4,
-                            border: "1px solid #CBD5E1",
-                            background: "white",
-                            color: (tab.customTpl?.targetAudience === 'all') ? "#2563EB" : "#15803D",
-                            cursor: "pointer"
-                          }}
-                        >
-                          <option value="assigned">🎯 Assigned / Imported Only</option>
-                          <option value="event">🎯 Selected Event Registrations</option>
-                          <option value="approved">✅ Approved / Verified Students</option>
-                          <option value="group">👥 Group ({tab.customTpl?.name || 'Named'})</option>
-                          <option value="all">🌐 All in Workspace</option>
-                        </select>
-                      </div>
-
-                      <div style={{display:"flex",alignItems:"center",gap:4,flexWrap:"wrap"}}>
-                        <span style={{fontSize:".68rem",fontWeight:800,color:"#0D4B5E"}}>🎯 Event:</span>
-                        <select
-                          value={tab.customTpl?.targetEventId || "current"}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            setActiveDocType(tab.id);
-                            const newEvId = e.target.value;
-                            const newAud = (newEvId && newEvId !== 'current') ? 'event' : (tab.customTpl?.targetAudience || 'assigned');
-                            const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === tab.id ? { ...t, targetEventId: newEvId, targetAudience: newAud } : t);
-                            const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                            const updatedC = { ...C, events: updatedEvents };
-                            if (setC) setC(updatedC);
-                            fbSave(updatedC, auth?.idToken);
-                          }}
-                          style={{
-                            fontSize: ".68rem",
-                            fontWeight: 800,
-                            padding: "2px 4px",
-                            borderRadius: 4,
-                            border: "1px solid #0D4B5E",
-                            background: "#F0FDF4",
-                            color: "#166534",
-                            cursor: "pointer",
-                            maxWidth: 160
-                          }}
-                          title="Select specific event registrations data source for this template & WhatsApp reports"
-                        >
-                          <option value="current">🔄 Current Workspace Only</option>
-                          {(C.events || []).filter(e => e.id !== activeEvent.id && e.title !== activeEvent.title).map(evItem => {
-                            const isEdu = String(evItem.title || evItem.id || '').toLowerCase().includes('edu');
-                            return (
-                              <option key={evItem.id || evItem.title} value={evItem.id || evItem.title}>
-                                {isEdu ? '🎓' : '📌'} {evItem.title || evItem.id}
-                              </option>
-                            );
-                          })}
-                          <option value="all">🌐 All Events Combined</option>
-                        </select>
-                        {tab.id === activeDocType && (
-                          <span style={{fontSize:".64rem",fontWeight:800,color:"#15803D",background:"#DCFCE7",padding:"2px 6px",borderRadius:4,border:"1px solid #86EFAC",whiteSpace:"nowrap"}}>
-                            🟢 {uniqueInviteRegs.length} ready
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Vibhag Scope Toggle Button: "Specific Vibhag" | "All" */}
-                      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:4,marginTop:2}}>
-                        <span style={{fontSize:".68rem",fontWeight:800,color:"#15803D",whiteSpace:"nowrap"}}>📍 Vibhag:</span>
-                        <div style={{display:"inline-flex",background:"#E2E8F0",borderRadius:5,padding:2,gap:2}}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveDocType(tab.id);
-                              const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === tab.id ? { ...t, vibhagScope: "auto" } : t);
-                              const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                              const updatedC = { ...C, events: updatedEvents };
-                              if (setC) setC(updatedC);
-                              fbSave(updatedC, auth?.idToken);
-                            }}
-                            style={{
-                              padding: "2px 6px",
-                              borderRadius: 4,
-                              fontSize: ".66rem",
-                              fontWeight: 800,
-                              border: "none",
-                              cursor: "pointer",
-                              background: (tab.customTpl?.vibhagScope !== "all") ? "#15803D" : "transparent",
-                              color: (tab.customTpl?.vibhagScope !== "all") ? "white" : "#475569"
-                            }}
-                            title="Auto-filter student report to recipient's associated Vibhag"
-                          >
-                            🎯 Specific Vibhag
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveDocType(tab.id);
-                              const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === tab.id ? { ...t, vibhagScope: "all" } : t);
-                              const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
-                              const updatedC = { ...C, events: updatedEvents };
-                              if (setC) setC(updatedC);
-                              fbSave(updatedC, auth?.idToken);
-                            }}
-                            style={{
-                              padding: "2px 6px",
-                              borderRadius: 4,
-                              fontSize: ".66rem",
-                              fontWeight: 800,
-                              border: "none",
-                              cursor: "pointer",
-                              background: (tab.customTpl?.vibhagScope === "all") ? "#2563EB" : "transparent",
-                              color: (tab.customTpl?.vibhagScope === "all") ? "white" : "#475569"
-                            }}
-                            title="Include all registrations across all Vibhags"
-                          >
-                            🌐 All
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Add New Template Button */}
-          <button
-            type="button"
-            onClick={() => {
-              const name = prompt("Enter Name for new PDF Template (e.g. Food Coupon & Dinner Pass, Token Number, Gate Pass):");
-              if (name && name.trim()) {
-                const cleanName = name.trim();
-                const tplId = "doc_" + Date.now();
-                const newTpl = {
-                  id: tplId,
-                  name: cleanName,
-                  targetSection: "invites",
-                  targetAudience: "assigned",
-                  bgUrl: "",
-                  map: {},
-                  fontSize: 30,
-                  fontColor: "#000000"
-                };
-                const updatedTpls = [...(activeEvent.pdfTemplates || []), newTpl];
-                const currentEvents = C.events || [];
-                const eventExists = currentEvents.some(e => e.id === activeEvent.id || e.title === activeEvent.title);
-                const updatedTargetEvent = { ...activeEvent, pdfTemplates: updatedTpls };
-                const updatedEvents = eventExists 
-                  ? currentEvents.map(e => (e.id === activeEvent.id || e.title === activeEvent.title) ? updatedTargetEvent : e)
-                  : [...currentEvents, updatedTargetEvent];
-                const updatedC = { ...C, events: updatedEvents };
-                if (setC) setC(updatedC);
-                fbSave(updatedC, auth?.idToken);
-                setActiveDocType(tplId);
-                setConfigModal({
-                  ev: updatedTargetEvent,
-                  type: 'custom',
-                  customTpl: newTpl
-                });
-              }
-            }}
-            style={{
-              padding:"10px 14px",
-              borderRadius:10,
-              fontSize:".8rem",
-              fontWeight:800,
-              background:"#15803D",
-              color:"white",
-              border:"none",
-              cursor:"pointer",
-              display:"flex",
-              alignItems:"center",
-              gap:6,
-              boxShadow:"0 2px 8px rgba(21,128,61,0.25)",
-              whiteSpace:"nowrap"
-            }}
-          >
-            <span>➕</span> + Add New Template
-          </button>
-
-          {/* Manage All Templates Panel Button */}
-          <button
-            type="button"
-            onClick={() => setShowTemplatesManagerModal(true)}
-            style={{
-              padding:"10px 14px",
-              borderRadius:10,
-              fontSize:".8rem",
-              fontWeight:800,
-              background:"#EFF6FF",
-              color:"#1D4ED8",
-              border:"1.5px solid #BFDBFE",
-              cursor:"pointer",
-              display:"flex",
-              alignItems:"center",
-              gap:6,
-              whiteSpace:"nowrap"
-            }}
-            title="Open comprehensive PDF templates and passes manager"
-          >
-            <span>📑</span> Manage All Templates
-          </button>
-
-          {/* Connect Existing Template Modal Trigger */}
-          <button
-            type="button"
-            onClick={() => setShowConnectTplModal(true)}
-            style={{
-              padding: "10px 14px",
-              borderRadius: 10,
-              fontSize: ".8rem",
-              fontWeight: 800,
-              background: "#0F766E",
-              color: "white",
-              border: "none",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              boxShadow: "0 2px 8px rgba(15,118,110,0.25)",
-              whiteSpace: "nowrap"
-            }}
-            title="Connect an existing letterhead or template from any workspace without duplicate storage"
-          >
-            <span>🔗</span> Connect Existing Template
-          </button>
-
-          {/* Sub-Workspace WhatsApp Audit & Dispatch Proof Export */}
-          <button
-            type="button"
-            onClick={() => handleDownloadSubworkspaceAuditFile(activeEvent, currentDocTpl, filteredRegs)}
-            style={{
-              padding: "10px 16px",
-              borderRadius: 10,
-              fontSize: ".8rem",
-              fontWeight: 800,
-              background: "#F8FAFC",
-              border: "1.5px solid #0D4B5E",
-              color: "#0D4B5E",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-              whiteSpace: "nowrap"
-            }}
-            title="Download complete WhatsApp dispatch audit proof and delivery log for this sub-workspace"
-          >
-            <span>📜</span> Download Sub-Workspace Audit Log (.txt / .doc)
-          </button>
-        </div>
-
-        {/* Attached PDF Template & Letterhead Status Banner */}
         {(() => {
-          const currentAttachedBg = currentDocTpl?.bgUrl 
-            || (currentDocTpl?.id === 'cert' ? activeEvent?.certBgUrl : activeEvent?.inviteBgUrl)
-            || (activeEvent?.pdfTemplates || []).find(t => t.id === currentDocTpl?.id || t.name === currentDocTpl?.name)?.bgUrl 
+          const activeDocId = currentDocTpl?.id || "invite";
+          const currentAttachedBg = currentDocTpl?.bgUrl
+            || (activeDocId === 'cert' ? activeEvent?.certBgUrl : activeEvent?.inviteBgUrl)
+            || (activeEvent?.pdfTemplates || []).find(t => t.id === currentDocTpl?.id || t.name === currentDocTpl?.name)?.bgUrl
             || "";
           const hasLetterheadAttached = Boolean(currentAttachedBg && currentAttachedBg.trim());
           const resolvedAttachedBgDisplay = resolveMediaUrl(currentAttachedBg, C);
-          const currentOrientation = currentDocTpl?.customTpl?.orientation || (currentDocTpl?.id === 'cert' ? activeEvent?.certOrientation : activeEvent?.inviteOrientation) || 'portrait';
-          const currentMap = currentDocTpl?.customTpl?.map || (currentDocTpl?.id === 'cert' ? activeEvent?.certMap : activeEvent?.inviteMap) || {};
+          const currentOrientation = currentDocTpl?.customTpl?.orientation || (activeDocId === 'cert' ? activeEvent?.certOrientation : activeEvent?.inviteOrientation) || 'portrait';
+          const currentMap = currentDocTpl?.customTpl?.map || (activeDocId === 'cert' ? activeEvent?.certMap : activeEvent?.inviteMap) || {};
           const mappedFieldCount = Object.keys(currentMap).length;
 
+          const basePool = inviteRegs.filter(r => {
+            if (!searchQuery) return true;
+            const q = searchQuery.toLowerCase();
+            return Object.values(r).some(v => String(v).toLowerCase().includes(q));
+          });
+          const cOpened = basePool.filter(r => r.passOpenCount && r.passOpenCount > 0).length;
+          const cUnopened = basePool.filter(r => !r.passOpenCount || r.passOpenCount === 0).length;
+          const cReleased = basePool.filter(r => getDocReleaseStatus(r, activeDocId).isReleased).length;
+          const cPendingRel = basePool.filter(r => !getDocReleaseStatus(r, activeDocId).isReleased && !getDocReleaseStatus(r, activeDocId).isHeld).length;
+          const cEnvPrinted = basePool.filter(r => isRecordEnvelopePrinted(r, activeDocId)).length;
+          const cEnvPending = basePool.length - cEnvPrinted;
+          const isAnyFilterActive = inviteOpenPillFilter !== null || inviteReleasePillFilter !== null || envelopePillFilter !== null;
+
+          const totalAll = inviteRegs.length;
+          const totalReleased = inviteRegs.filter(r => getDocReleaseStatus(r, activeDocId).isReleased).length;
+          const totalPending = Math.max(0, totalAll - totalReleased);
+          const totalOpened = inviteRegs.filter(r => r.passOpenCount && r.passOpenCount > 0).length;
+
+          const activeSection = activeDocId === 'invite'
+            ? 'invites'
+            : activeDocId === 'cert'
+              ? (isDonorWs ? 'invites' : 'awards')
+              : (currentDocTpl?.customTpl?.targetSection || 'invites');
+
+          const updateCurrentCustomTpl = (patch) => {
+            if (!currentDocTpl?.customTpl) return;
+            const updatedTpls = (activeEvent.pdfTemplates || []).map(t => t.id === currentDocTpl.id ? { ...t, ...patch } : t);
+            const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
+            const updatedC = { ...C, events: updatedEvents };
+            if (setC) setC(updatedC);
+            fbSave(updatedC, auth?.idToken);
+          };
+
+          const previewSampleReg = waTargetInfo.recipients[0] || {
+            "Full Name": waTargetInfo.isStatusRestricted ? `No ${waTargetInfo.label} Students` : "Sample Member",
+            "Mobile Number": "9876543210",
+            "Vibhag": "Mumbai",
+            "Transaction ID": "PASS-1001"
+          };
+          const liveWaPreviewText = typeof formatWhatsAppTemplateForContact === 'function'
+            ? formatWhatsAppTemplateForContact({
+                tplString: inlineWaDraft || "",
+                reg: {
+                  ...previewSampleReg,
+                  customDocId: (activeDocId !== 'invite' && activeDocId !== 'cert') ? activeDocId : null,
+                  vibhagScope: currentDocTpl?.customTpl?.vibhagScope || "auto"
+                },
+                allRegs: regs,
+                C: C
+              })
+            : (inlineWaDraft || "");
+
           return (
-            <div style={{
-              marginBottom: 16,
-              background: hasLetterheadAttached ? "linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%)" : "linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 100%)",
-              border: hasLetterheadAttached ? "1.5px solid #86EFAC" : "1.5px solid #FCD34D",
-              borderRadius: 12,
-              padding: "12px 18px",
-              boxShadow: "0 2px 10px rgba(0,0,0,0.04)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 14
-            }}>
-              {/* Left Section: Icon, Letterhead Thumbnail & Status */}
-              <div style={{display: "flex", alignItems: "center", gap: 14, flex: 1, minWidth: 280}}>
-                {hasLetterheadAttached ? (
-                  <div style={{
-                    width: 52,
-                    height: 52,
-                    borderRadius: 8,
-                    border: "1.5px solid #16A34A",
-                    overflow: "hidden",
-                    background: "#F8FAFC",
-                    flexShrink: 0,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    boxShadow: "0 2px 6px rgba(0,0,0,0.08)"
-                  }} title="Attached Letterhead Preview">
-                    <img 
-                      src={resolvedAttachedBgDisplay} 
-                      alt="Letterhead" 
-                      style={{width: "100%", height: "100%", objectFit: "contain"}}
-                      onError={(e) => { e.target.style.display = 'none'; }}
-                    />
-                  </div>
-                ) : (
-                  <div style={{
-                    width: 52,
-                    height: 52,
-                    borderRadius: 8,
-                    border: "1.5px dashed #F59E0B",
-                    background: "#FEF3C7",
-                    flexShrink: 0,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: "1.5rem"
-                  }}>
-                    ⚠️
-                  </div>
-                )}
-
+            <>
+              {/* 1. Clean Workspace Header */}
+              <div style={{display:"flex",flexDirection:mob?"column":"row",justifyContent:"space-between",alignItems:mob?"stretch":"center",marginBottom:16,gap:12}}>
                 <div>
-                  <div style={{display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap"}}>
-                    <span style={{
-                      fontSize: ".68rem",
-                      fontWeight: 900,
-                      letterSpacing: "0.5px",
-                      textTransform: "uppercase",
-                      color: hasLetterheadAttached ? "#15803D" : "#B45309",
-                      background: hasLetterheadAttached ? "#DCFCE7" : "#FEF3C7",
-                      padding: "2px 8px",
-                      borderRadius: 20
-                    }}>
-                      📎 ATTACHED PDF TEMPLATE
-                    </span>
-                    <span style={{
-                      fontSize: ".7rem",
-                      fontWeight: 800,
-                      color: hasLetterheadAttached ? "#166534" : "#92400E"
-                    }}>
-                      {hasLetterheadAttached ? "✓ Letterhead Background Connected" : "⚠️ Letterhead Not Connected"}
-                    </span>
-                  </div>
-
-                  <div style={{marginTop: 4, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap"}}>
-                    <strong style={{fontSize: "1.05rem", color: "#0F172A", display: "flex", alignItems: "center", gap: 6}}>
-                      <span>{currentDocTpl?.icon || '📄'}</span> {currentDocTpl?.name || 'Official Letter'}
-                    </strong>
-                    <span style={{fontSize: ".75rem", color: "#64748B", background: "#F1F5F9", padding: "1px 8px", borderRadius: 6, fontWeight: 600}}>
-                      📐 {currentOrientation === 'landscape' ? 'A4 Landscape' : 'A4 Portrait'}
-                    </span>
-                    <span style={{fontSize: ".75rem", color: "#64748B", background: "#F1F5F9", padding: "1px 8px", borderRadius: 6, fontWeight: 600}}>
-                      📍 {mappedFieldCount} Field{mappedFieldCount === 1 ? '' : 's'} Mapped
-                    </span>
-                    <span 
-                      onClick={() => {
-                        setTplModalMode("envelope");
-                        setSelectedPdfTplId(currentDocTpl?.id || "invite");
-                        setShowWorkspaceTplModal(true);
+                  <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                    <h2 style={{fontFamily:"'Playfair Display',serif",color:"var(--dt)",margin:0,fontSize:mob?"1.3rem":"1.55rem"}}>Letters, Invites & Passes</h2>
+                    <select
+                      value={selectedEventId || ""}
+                      onChange={(e) => {
+                        setSelectedEventId(e.target.value || null);
+                        setPreviewCertUrl(null);
                       }}
-                      style={{fontSize: ".75rem", color: "#166534", background: "#F0FDF4", border: "1px solid #86EFAC", padding: "1px 8px", borderRadius: 6, fontWeight: 700, cursor: "pointer"}}
-                      title="Click to edit envelope template"
+                      style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid #0D4B5E",fontSize:".82rem",fontWeight:700,background:"#F0FDF4",color:"#0D4B5E",cursor:"pointer"}}
+                      title="Switch Workspace"
                     >
-                      ✉️ Envelope Template
-                    </span>
-                    {(() => {
-                      const activeSubWsDocId = currentDocTpl?.id || "invite";
-                      const printedCount = filteredRegs.filter(r => isRecordEnvelopePrinted(r, activeSubWsDocId)).length;
-                      const pendingCount = filteredRegs.length - printedCount;
-                      const isAllDone = pendingCount === 0 && filteredRegs.length > 0;
-                      return (
-                        <span
-                          onClick={() => {
-                            setEnvelopePillFilter(prev => prev === "pending" ? null : "pending");
-                          }}
-                          style={{
-                            fontSize: ".75rem",
-                            color: isAllDone ? "#166534" : "#92400E",
-                            background: isAllDone ? "#DCFCE7" : "#FEF3C7",
-                            border: isAllDone ? "1.5px solid #86EFAC" : "1.5px solid #FCD34D",
-                            padding: "2px 9px",
-                            borderRadius: 6,
-                            fontWeight: 800,
-                            cursor: "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 5,
-                            boxShadow: "0 1px 3px rgba(0,0,0,0.05)"
-                          }}
-                          title="Sub-workspace envelope printing progress. Click to toggle pending filter."
-                        >
-                          <span>✉️ Envelopes:</span>
-                          <span style={{color: "#166534", fontWeight: 900}}>{printedCount} Printed</span>
-                          <span style={{opacity: 0.4}}>•</span>
-                          <span style={{color: pendingCount > 0 ? "#B45309" : "#166534", fontWeight: 900}}>{pendingCount} Pending</span>
-                          <span style={{fontSize: ".7rem", color: "#64748B"}}>({filteredRegs.length} total)</span>
-                        </span>
-                      );
-                    })()}
-                    {currentDocTpl?.bgUrl?.startsWith("media://") && (
-                      <span style={{fontSize: ".7rem", color: "#0284C7", background: "#E0F2FE", padding: "1px 8px", borderRadius: 6, fontWeight: 700}}>
-                        📁 Linked via Media Library
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{fontSize: ".76rem", color: hasLetterheadAttached ? "#475569" : "#B45309", marginTop: 2}}>
-                    {hasLetterheadAttached ? (
-                      <span>Letterhead background is mapped and ready. Clicking preview on any record will generate this template.</span>
-                    ) : (
-                      <span>No letterhead image attached to this sub-workspace yet. Please click "Configure" or "Connect Different Template".</span>
-                    )}
+                      {inviteEvents.map(ev => (
+                        <option key={ev.id} value={ev.id}>📁 {ev.title || "Workspace"}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-              </div>
 
-              {/* Right Section: Action Buttons */}
-              <div style={{display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap"}}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentDocTpl.customTpl) {
-                      setConfigModal({ ev: activeEvent, type: 'custom', customTpl: currentDocTpl.customTpl });
-                    } else {
-                      setConfigModal({ ev: activeEvent, type: currentDocTpl.id });
-                    }
-                  }}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: ".78rem",
-                    fontWeight: 800,
-                    background: "#0D4B5E",
-                    color: "white",
-                    border: "none",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    boxShadow: "0 2px 6px rgba(13,75,94,0.25)"
-                  }}
-                  title="Open Canvas Editor to edit letterhead, adjust field positions or styles"
-                >
-                  <span>⚙️</span> Edit / Change Attached Letterhead
-                </button>
-
-                {/* ✉️ Dedicated Sub-Workspace Envelope Editor Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTplModalMode("envelope");
-                    setSelectedPdfTplId(currentDocTpl?.id || "invite");
-                    setShowWorkspaceTplModal(true);
-                  }}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: ".78rem",
-                    fontWeight: 800,
-                    background: "#F0FDF4",
-                    color: "#166534",
-                    border: "1.5px solid #86EFAC",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    boxShadow: "0 2px 6px rgba(22,101,52,0.15)"
-                  }}
-                  title={`Open Envelope Editor to configure envelope template and variables for ${currentDocTpl?.name || 'this sub-workspace'}`}
-                >
-                  <span>✉️</span> Edit Envelope Template
-                </button>
-
-                {/* Dedicated Sub-Workspace Envelope Print Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (filteredRegs.length === 0) return alert("No contacts available in this sub-workspace.");
-                    setBulkSelectMode("envelopes");
-                  }}
-                  disabled={downloadingEnvelopes}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: ".78rem",
-                    fontWeight: 800,
-                    background: downloadingEnvelopes ? "#86EFAC" : "linear-gradient(135deg, #15803D, #166534)",
-                    color: "white",
-                    border: "none",
-                    cursor: downloadingEnvelopes ? "wait" : "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    boxShadow: "0 2px 8px rgba(21,128,61,0.3)"
-                  }}
-                  title={`Print envelopes strictly for ${currentDocTpl?.name || 'this sub-workspace'} (${filteredRegs.length - filteredRegs.filter(r => isRecordEnvelopePrinted(r, currentDocTpl?.id || 'invite')).length} pending)`}
-                >
-                  <span>🖨️ ✉️</span>
-                  <span>
-                    {downloadingEnvelopes 
-                      ? "Printing..." 
-                      : `Print Envelopes (${filteredRegs.length - filteredRegs.filter(r => isRecordEnvelopePrinted(r, currentDocTpl?.id || 'invite')).length} Pending)`}
-                  </span>
-                </button>
-
-                <div
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 8,
-                    fontSize: ".75rem",
-                    fontWeight: 800,
-                    background: currentDocTpl?.customTpl?.targetEventId && currentDocTpl.customTpl.targetEventId !== 'current' ? "#ECFDF5" : "#F8FAFC",
-                    color: currentDocTpl?.customTpl?.targetEventId && currentDocTpl.customTpl.targetEventId !== 'current' ? "#065F46" : "#475569",
-                    border: currentDocTpl?.customTpl?.targetEventId && currentDocTpl.customTpl.targetEventId !== 'current' ? "1.5px solid #86EFAC" : "1px solid #CBD5E1",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6
-                  }}
-                  title="Registrations are dynamically streamed directly via the 🎯 Event dropdown on the subworkspace card above"
-                >
-                  <span>📡</span>
-                  <span>
-                    Stream: {
-                      currentDocTpl?.customTpl?.targetEventId && currentDocTpl.customTpl.targetEventId !== 'current'
-                        ? (
-                          (C.events || []).find(e => e.id === currentDocTpl.customTpl.targetEventId || e.title === currentDocTpl.customTpl.targetEventId)?.title 
-                          || (currentDocTpl.customTpl.targetEventId === 'all' ? 'All Events Combined' : currentDocTpl.customTpl.targetEventId)
-                        )
-                        : (activeEvent?.title || 'Current Workspace')
-                    }
-                  </span>
-                  <span style={{
-                    background: currentDocTpl?.customTpl?.targetEventId && currentDocTpl.customTpl.targetEventId !== 'current' ? "#059669" : "#64748B",
-                    color: "white",
-                    borderRadius: 12,
-                    padding: "1px 7px",
-                    fontSize: ".7rem"
-                  }}>
-                    {uniqueInviteRegs.length}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowConnectTplModal(true)}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: ".78rem",
-                    fontWeight: 800,
-                    background: "#EFF6FF",
-                    color: "#1D4ED8",
-                    border: "1.5px solid #93C5FD",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6
-                  }}
-                  title="Link a pre-existing letterhead or template from any subworkspace"
-                >
-                  <span>🔗</span> Connect Different Template
-                </button>
-
-                {filteredRegs.length > 0 && (
+                {/* Only 3 Primary Header Actions */}
+                <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
                   <button
                     type="button"
-                    onClick={() => handlePreview(filteredRegs[0], activeEvent)}
-                    style={{
-                      padding: "8px 14px",
-                      borderRadius: 8,
-                      fontSize: ".78rem",
-                      fontWeight: 800,
-                      background: "#15803D",
-                      color: "white",
-                      border: "none",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      boxShadow: "0 2px 6px rgba(21,128,61,0.25)"
-                    }}
-                    title="Preview letter with first contact in table"
+                    onClick={() => setShowAddRecipientsModal(true)}
+                    style={{padding:"9px 16px",borderRadius:8,fontSize:".84rem",fontWeight:800,display:"flex",alignItems:"center",gap:6,background:"linear-gradient(135deg, #0D4B5E, #135D74)",color:"white",border:"none",cursor:"pointer",boxShadow:"0 2px 8px rgba(13,75,94,0.22)",whiteSpace:"nowrap"}}
                   >
-                    <span>👁️</span> Test Preview Template
+                    <span>➕</span> Add Recipients
                   </button>
-                )}
-                
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetList = selectedIds.length > 0
+                        ? filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID']))
+                        : filteredRegs;
+                      if (targetList.length === 0) return alert("No recipients available to send WhatsApp.");
+                      setShowBulkWhatsAppModal(true);
+                    }}
+                    style={{padding:"9px 16px",borderRadius:8,fontSize:".84rem",fontWeight:800,display:"flex",alignItems:"center",gap:6,background:"#16A34A",color:"white",border:"none",cursor:"pointer",boxShadow:"0 2px 8px rgba(22,163,74,0.28)",whiteSpace:"nowrap"}}
+                  >
+                    <span>🚀</span> Send WhatsApp {selectedIds.length > 0 ? `(${selectedIds.length})` : `(${filteredRegs.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    disabled={refreshing || releasingAll || downloadingBulk || downloadingEnvelopes}
+                    style={{padding:"9px 12px",borderRadius:8,fontSize:".84rem",fontWeight:700,display:"flex",alignItems:"center",gap:5,background:"white",border:"1px solid #CBD5E1",color:"#334155",cursor:refreshing?"wait":"pointer",whiteSpace:"nowrap"}}
+                    title="Refresh data"
+                  >
+                    {refreshing ? "..." : "↻"} Refresh
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Clean Document / Pass Selector Pills (No dropdown clutter!) */}
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+                <span style={{fontSize:".74rem",fontWeight:800,color:"#64748B",textTransform:"uppercase",letterSpacing:"0.4px",marginRight:2}}>Document:</span>
+                {availableDocTemplates.map(tab => {
+                  const isActive = tab.id === activeDocId;
+                  const tabHasBg = Boolean(tab.bgUrl && String(tab.bgUrl).trim());
+                  return (
+                    <div
+                      key={tab.id}
+                      onClick={() => {
+                        setActiveDocType(tab.id);
+                        setPreviewCertUrl(null);
+                        setPreviewCertRegId(null);
+                      }}
+                      style={{
+                        padding:"7px 13px",
+                        borderRadius:999,
+                        border: isActive ? "2px solid #0D4B5E" : "1.5px solid #CBD5E1",
+                        background: isActive ? "#0D4B5E" : "white",
+                        color: isActive ? "white" : "#1E293B",
+                        cursor:"pointer",
+                        display:"inline-flex",
+                        alignItems:"center",
+                        gap:7,
+                        fontSize:".82rem",
+                        fontWeight:700,
+                        transition:"all 0.15s",
+                        boxShadow: isActive ? "0 2px 8px rgba(13,75,94,0.22)" : "none"
+                      }}
+                    >
+                      <span>{tab.icon || '📄'}</span>
+                      <span>{tab.name}</span>
+                      <span
+                        title={tabHasBg ? "Letterhead attached" : "Letterhead not attached yet"}
+                        style={{
+                          width:8,
+                          height:8,
+                          borderRadius:"50%",
+                          background: tabHasBg ? "#22C55E" : "#F59E0B",
+                          display:"inline-block",
+                          border: isActive ? "1px solid rgba(255,255,255,0.8)" : "none"
+                        }}
+                      />
+                      {tab.customTpl && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!window.confirm(`Delete document template "${tab.name}"?`)) return;
+                            const updatedTpls = (activeEvent.pdfTemplates || []).filter(t => t.id !== tab.id);
+                            const updatedEvents = (C.events || []).map(ev => (ev.id === activeEvent.id || ev.title === activeEvent.title) ? { ...ev, pdfTemplates: updatedTpls } : ev);
+                            const updatedC = { ...C, events: updatedEvents };
+                            if (setC) setC(updatedC);
+                            fbSave(updatedC, auth?.idToken);
+                            if (activeDocType === tab.id) setActiveDocType('invite');
+                          }}
+                          style={{background:"transparent",border:"none",color:isActive?"rgba(255,255,255,0.85)":"#94A3B8",cursor:"pointer",padding:"0 2px",fontSize:".78rem",fontWeight:800,lineHeight:1}}
+                          title={`Delete "${tab.name}"`}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
                 <button
                   type="button"
-                  onClick={() => setShowColModal(true)}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: ".78rem",
-                    fontWeight: 800,
-                    background: "#F3F4F6",
-                    color: "#374151",
-                    border: "1.5px solid #D1D5DB",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6
+                  onClick={() => {
+                    const name = prompt("Enter Name for new Document / Pass (e.g. Food Coupon, Gate Pass, Appreciation Letter):");
+                    if (name && name.trim()) {
+                      const cleanName = name.trim();
+                      const tplId = "doc_" + Date.now();
+                      const newTpl = {
+                        id: tplId,
+                        name: cleanName,
+                        targetSection: "invites",
+                        targetAudience: "assigned",
+                        bgUrl: "",
+                        map: {},
+                        fontSize: 30,
+                        fontColor: "#000000"
+                      };
+                      const updatedTpls = [...(activeEvent.pdfTemplates || []), newTpl];
+                      const currentEvents = C.events || [];
+                      const eventExists = currentEvents.some(e => e.id === activeEvent.id || e.title === activeEvent.title);
+                      const updatedTargetEvent = { ...activeEvent, pdfTemplates: updatedTpls };
+                      const updatedEvents = eventExists
+                        ? currentEvents.map(e => (e.id === activeEvent.id || e.title === activeEvent.title) ? updatedTargetEvent : e)
+                        : [...currentEvents, updatedTargetEvent];
+                      const updatedC = { ...C, events: updatedEvents };
+                      if (setC) setC(updatedC);
+                      fbSave(updatedC, auth?.idToken);
+                      setActiveDocType(tplId);
+                      setWorkspaceTab("design");
+                    }
                   }}
-                  title="Choose dynamic columns to display and filter"
+                  style={{padding:"7px 13px",borderRadius:999,border:"1.5px dashed #15803D",background:"#F0FDF4",color:"#15803D",fontSize:".8rem",fontWeight:800,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:5}}
                 >
-                  <span>⚙️</span> Column Filters
+                  <span>➕</span> New Pass / Letter
                 </button>
               </div>
-            </div>
+
+              {/* 3. Four Focused Workspace Tabs */}
+              <div style={{display:"flex",gap:6,borderBottom:"2px solid #E2E8F0",marginBottom:18,overflowX:"auto",paddingBottom:0}}>
+                {[
+                  { id: "recipients", icon: "👥", label: "1. Recipients", badge: filteredRegs.length },
+                  { id: "design", icon: "🎨", label: "2. Design & Variables", dot: hasLetterheadAttached ? "#16A34A" : "#F59E0B" },
+                  { id: "whatsapp", icon: "💬", label: "3. WhatsApp Message" },
+                  { id: "dashboard", icon: "📱", label: "4. Member Dashboard & Release", badge: `${totalReleased}/${totalAll}` }
+                ].map(t => {
+                  const isSel = workspaceTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setWorkspaceTab(t.id)}
+                      style={{
+                        padding:"10px 16px",
+                        border:"none",
+                        borderBottom: isSel ? "3px solid #0D4B5E" : "3px solid transparent",
+                        background: isSel ? "#F8FAFC" : "transparent",
+                        color: isSel ? "#0D4B5E" : "#64748B",
+                        fontWeight: isSel ? 800 : 600,
+                        fontSize:".86rem",
+                        cursor:"pointer",
+                        display:"inline-flex",
+                        alignItems:"center",
+                        gap:7,
+                        whiteSpace:"nowrap",
+                        borderRadius:"8px 8px 0 0",
+                        transition:"all 0.15s"
+                      }}
+                    >
+                      <span>{t.icon}</span>
+                      <span>{t.label}</span>
+                      {t.badge !== undefined && (
+                        <span style={{fontSize:".72rem",fontWeight:800,padding:"1px 7px",borderRadius:999,background:isSel?"#0D4B5E":"#E2E8F0",color:isSel?"white":"#334155"}}>
+                          {t.badge}
+                        </span>
+                      )}
+                      {t.dot && (
+                        <span style={{width:8,height:8,borderRadius:"50%",background:t.dot,display:"inline-block"}} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* ── TAB 1: RECIPIENTS (Connect Event + Search + Filters + Table) ── */}
+              {workspaceTab === "recipients" && (
+                <div>
+                  {/* Compact Connected Data Source Bar */}
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",background:"#F8FAFC",border:"1px solid #E2E8F0",borderRadius:10,padding:"10px 14px",marginBottom:14}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                      <span style={{fontSize:".76rem",fontWeight:800,color:"#334155"}}>📡 Connected Source:</span>
+                      {currentDocTpl?.customTpl ? (
+                        <>
+                          <select
+                            value={currentDocTpl.customTpl.targetEventId || "current"}
+                            onChange={(e) => {
+                              const newEvId = e.target.value;
+                              const newAud = (newEvId && newEvId !== 'current') ? 'event' : (currentDocTpl.customTpl.targetAudience || 'assigned');
+                              updateCurrentCustomTpl({ targetEventId: newEvId, targetAudience: newAud });
+                            }}
+                            style={{fontSize:".78rem",fontWeight:700,padding:"5px 10px",borderRadius:7,border:"1px solid #CBD5E1",background:"white",color:"#0F172A",cursor:"pointer"}}
+                            title="Connect registrations from an event"
+                          >
+                            <option value="current">🔄 Current Workspace ({activeEvent?.title || "Workspace"})</option>
+                            {(C.events || []).filter(e => e.id !== activeEvent.id && e.title !== activeEvent.title).map(evItem => (
+                              <option key={evItem.id || evItem.title} value={evItem.id || evItem.title}>
+                                📌 {evItem.title || evItem.id}
+                              </option>
+                            ))}
+                            <option value="all">🌐 All Events Combined</option>
+                          </select>
+
+                          <select
+                            value={currentDocTpl.customTpl.targetAudience || "assigned"}
+                            onChange={(e) => updateCurrentCustomTpl({ targetAudience: e.target.value })}
+                            style={{fontSize:".78rem",fontWeight:700,padding:"5px 10px",borderRadius:7,border:"1px solid #CBD5E1",background:"white",color:"#334155",cursor:"pointer"}}
+                            title="Who in this source should appear"
+                          >
+                            <option value="assigned">🎯 Imported / Assigned Only</option>
+                            <option value="event">📋 Connected Event Registrations</option>
+                            <option value="approved">✅ Approved Students Only</option>
+                            <option value="group">👥 Contact Group ({currentDocTpl.name})</option>
+                            <option value="all">🌐 Everyone in Workspace</option>
+                          </select>
+
+                          <div style={{display:"inline-flex",background:"#E2E8F0",borderRadius:7,padding:2,gap:2}} title="Vibhag scope for reports & filtering">
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentCustomTpl({ vibhagScope: "auto" })}
+                              style={{padding:"4px 9px",borderRadius:5,fontSize:".74rem",fontWeight:700,border:"none",cursor:"pointer",background:(currentDocTpl.customTpl.vibhagScope !== "all")?"#15803D":"transparent",color:(currentDocTpl.customTpl.vibhagScope !== "all")?"white":"#475569"}}
+                            >
+                              🎯 Specific Vibhag
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentCustomTpl({ vibhagScope: "all" })}
+                              style={{padding:"4px 9px",borderRadius:5,fontSize:".74rem",fontWeight:700,border:"none",cursor:"pointer",background:(currentDocTpl.customTpl.vibhagScope === "all")?"#2563EB":"transparent",color:(currentDocTpl.customTpl.vibhagScope === "all")?"white":"#475569"}}
+                            >
+                              🌐 All Vibhags
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <span style={{fontSize:".8rem",fontWeight:700,color:"#0D4B5E",background:"#E0F2FE",padding:"4px 10px",borderRadius:7}}>
+                          📁 {activeEvent?.title || "Current Workspace"} ({uniqueInviteRegs.length} ready)
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMappingForm({
+                            fullName: activeEvent?.guestMapping?.fullName || "Full Name",
+                            designation: activeEvent?.guestMapping?.designation || "Designation",
+                            mobile: activeEvent?.guestMapping?.mobile || "Mobile",
+                            email: activeEvent?.guestMapping?.email || "Email",
+                            address: activeEvent?.guestMapping?.address || "Address"
+                          });
+                          setShowMappingModal(true);
+                        }}
+                        style={{padding:"5px 10px",borderRadius:7,border:"1px solid #CBD5E1",background:"white",color:"#475569",fontSize:".75rem",fontWeight:700,cursor:"pointer"}}
+                        title="Customize how imported columns map to fields"
+                      >
+                        ⚙️ Field Mapping
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowColModal(true)}
+                        style={{padding:"5px 10px",borderRadius:7,border:"1px solid #CBD5E1",background:"white",color:"#475569",fontSize:".75rem",fontWeight:700,cursor:"pointer"}}
+                        title="Choose extra columns to show in the table"
+                      >
+                        📊 Columns
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Search, Status Filter Pills & Contextual Bulk Actions */}
+                  <div style={{marginBottom: 14, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap"}}>
+                    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                      <input
+                        type="text"
+                        placeholder="Search name, mobile, ID, vibhag..."
+                        value={searchQuery}
+                        onChange={e=>setSearchQuery(e.target.value)}
+                        style={{padding:"8px 12px",borderRadius:8,border:"1px solid #CBD5E1",fontSize:".84rem",width:mob?"100%":240,outline:"none",fontFamily:"inherit"}}
+                      />
+                      <div style={{display:"flex",alignItems:"center",gap:5,flexWrap:"wrap"}}>
+                        <button type="button" onClick={() => setInviteReleasePillFilter(prev => prev === "released" ? null : "released")} style={{padding:"5px 9px",borderRadius:6,border:inviteReleasePillFilter==="released"?"2px solid #15803D":"1px solid #BBF7D0",background:inviteReleasePillFilter==="released"?"#15803D":"#F0FDF4",color:inviteReleasePillFilter==="released"?"white":"#166534",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}>
+                          📢 Live on Dashboard ({cReleased})
+                        </button>
+                        <button type="button" onClick={() => setInviteReleasePillFilter(prev => prev === "pending" ? null : "pending")} style={{padding:"5px 9px",borderRadius:6,border:inviteReleasePillFilter==="pending"?"2px solid #D97706":"1px solid #FDE68A",background:inviteReleasePillFilter==="pending"?"#D97706":"#FFFBEB",color:inviteReleasePillFilter==="pending"?"white":"#92400E",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}>
+                          ⏳ Not Released ({cPendingRel})
+                        </button>
+                        <button type="button" onClick={() => setInviteOpenPillFilter(prev => prev === "opened" ? null : "opened")} style={{padding:"5px 9px",borderRadius:6,border:inviteOpenPillFilter==="opened"?"2px solid #1E40AF":"1px solid #BFDBFE",background:inviteOpenPillFilter==="opened"?"#1D4ED8":"#EFF6FF",color:inviteOpenPillFilter==="opened"?"white":"#1D4ED8",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}>
+                          👁️ Opened ({cOpened})
+                        </button>
+                        <button type="button" onClick={() => setInviteOpenPillFilter(prev => prev === "unopened" ? null : "unopened")} style={{padding:"5px 9px",borderRadius:6,border:inviteOpenPillFilter==="unopened"?"2px solid #475569":"1px solid #CBD5E1",background:inviteOpenPillFilter==="unopened"?"#475569":"white",color:inviteOpenPillFilter==="unopened"?"white":"#64748B",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}>
+                          ⚪ Unopened ({cUnopened})
+                        </button>
+                        <button type="button" onClick={() => setEnvelopePillFilter(prev => prev === "pending" ? null : "pending")} style={{padding:"5px 9px",borderRadius:6,border:envelopePillFilter==="pending"?"2px solid #B45309":"1px solid #FDE68A",background:envelopePillFilter==="pending"?"#B45309":"#FFFBEB",color:envelopePillFilter==="pending"?"white":"#B45309",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}>
+                          ✉️ Env Pending ({cEnvPending})
+                        </button>
+                        {isAnyFilterActive && (
+                          <button type="button" onClick={() => { setInviteOpenPillFilter(null); setInviteReleasePillFilter(null); setEnvelopePillFilter(null); }} style={{padding:"5px 8px",borderRadius:6,border:"1px solid #FECACA",background:"#FEF2F2",color:"#DC2626",fontSize:".72rem",fontWeight:800,cursor:"pointer"}}>
+                            ✕ Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                      {selectedIds.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleBulkReleaseSelected(true)}
+                            disabled={releasingAll || deletingBulkContacts}
+                            style={{padding:"7px 12px",borderRadius:7,fontSize:".78rem",fontWeight:800,background:"#0D4B5E",color:"white",border:"none",cursor:releasingAll?"wait":"pointer"}}
+                            title={`Release "${currentDocTpl?.name || 'document'}" to Member Dashboard for all selected recipients`}
+                          >
+                            📢 {releasingAll ? "Updating..." : `Release (${selectedIds.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBulkReleaseSelected(false)}
+                            disabled={releasingAll || deletingBulkContacts}
+                            style={{padding:"7px 12px",borderRadius:7,fontSize:".78rem",fontWeight:800,background:"#FEF3C7",color:"#92400E",border:"1.5px solid #F59E0B",cursor:releasingAll?"wait":"pointer"}}
+                            title={`Revoke "${currentDocTpl?.name || 'document'}" from Member Dashboard for all selected recipients`}
+                          >
+                            ↩️ Revoke ({selectedIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleBulkDeleteWorkspaceContacts}
+                            disabled={deletingBulkContacts || releasingAll}
+                            style={{padding:"7px 12px",borderRadius:7,fontSize:".78rem",fontWeight:800,background:"#DC2626",color:"white",border:"none",cursor:deletingBulkContacts?"wait":"pointer"}}
+                          >
+                            🗑️ {deletingBulkContacts ? "Deleting..." : `Delete (${selectedIds.length})`}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleBulkDownload}
+                        disabled={downloadingBulk || releasingAll || refreshing || downloadingEnvelopes}
+                        style={{padding:"7px 12px",borderRadius:7,fontSize:".78rem",fontWeight:700,background:"white",color:"#0D4B5E",border:"1.5px solid #0D4B5E",cursor:downloadingBulk?"wait":"pointer"}}
+                      >
+                        {downloadingBulk ? `ZIP (${downloadProgress}/${filteredRegs.length})...` : "📦 Download ZIP"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (filteredRegs.length === 0) return alert("No recipients available.");
+                          setBulkSelectMode("envelopes");
+                        }}
+                        disabled={downloadingEnvelopes}
+                        style={{padding:"7px 12px",borderRadius:7,fontSize:".78rem",fontWeight:700,background:"white",color:"#15803D",border:"1.5px solid #15803D",cursor:downloadingEnvelopes?"wait":"pointer"}}
+                      >
+                        {downloadingEnvelopes ? "Printing..." : `✉️ Print Envelopes (${cEnvPending})`}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ── TAB 2: DESIGN & VARIABLES (Letterhead / Certificate + Envelope) ── */}
+              {workspaceTab === "design" && (
+                <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1.4fr 1fr",gap:18,marginBottom:24}}>
+                  {/* Letterhead / Certificate Card */}
+                  <div style={{background:"white",border:hasLetterheadAttached?"1.5px solid #86EFAC":"1.5px solid #FCD34D",borderRadius:14,padding:22,boxShadow:"0 4px 14px rgba(0,0,0,0.04)"}}>
+                    <div style={{display:"flex",alignItems:"flex-start",gap:16,marginBottom:18}}>
+                      {hasLetterheadAttached ? (
+                        <div style={{width:88,height:110,borderRadius:10,border:"1.5px solid #16A34A",overflow:"hidden",background:"#F8FAFC",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>
+                          <img src={resolvedAttachedBgDisplay} alt="Letterhead" style={{width:"100%",height:"100%",objectFit:"contain"}} onError={(e) => { e.target.style.display = 'none'; }} />
+                        </div>
+                      ) : (
+                        <div style={{width:88,height:110,borderRadius:10,border:"1.5px dashed #F59E0B",background:"#FEF3C7",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"2rem"}}>
+                          📄
+                        </div>
+                      )}
+                      <div style={{flex:1}}>
+                        <span style={{fontSize:".7rem",fontWeight:800,textTransform:"uppercase",padding:"3px 8px",borderRadius:20,background:hasLetterheadAttached?"#DCFCE7":"#FEF3C7",color:hasLetterheadAttached?"#15803D":"#B45309"}}>
+                          {hasLetterheadAttached ? "✓ Letterhead / Background Ready" : "⚠️ Background Image Needed"}
+                        </span>
+                        <h3 style={{margin:"8px 0 6px",fontSize:"1.15rem",color:"#0F172A"}}>
+                          {currentDocTpl?.icon || "📄"} {currentDocTpl?.name || "Official Document"}
+                        </h3>
+                        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
+                          <span style={{fontSize:".76rem",color:"#475569",background:"#F1F5F9",padding:"3px 9px",borderRadius:6,fontWeight:600}}>
+                            📐 {currentOrientation === 'landscape' ? 'A4 Landscape' : 'A4 Portrait'}
+                          </span>
+                          <span style={{fontSize:".76rem",color:"#475569",background:"#F1F5F9",padding:"3px 9px",borderRadius:6,fontWeight:600}}>
+                            📍 {mappedFieldCount} Variable{mappedFieldCount === 1 ? "" : "s"} Mapped
+                          </span>
+                        </div>
+                        <p style={{margin:0,fontSize:".82rem",color:"#64748B",lineHeight:1.45}}>
+                          {hasLetterheadAttached
+                            ? "Your letterhead and dynamic variables are configured. Open the visual designer to adjust text placement, font sizes, or swap the background."
+                            : "Upload a letterhead/certificate background or reuse one from your Media Library, then drag & drop variables onto it."}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (currentDocTpl.customTpl) {
+                            setConfigModal({ ev: activeEvent, type: 'custom', customTpl: currentDocTpl.customTpl });
+                          } else {
+                            setConfigModal({ ev: activeEvent, type: currentDocTpl.id });
+                          }
+                        }}
+                        style={{padding:"10px 16px",borderRadius:8,fontSize:".84rem",fontWeight:800,background:"#0D4B5E",color:"white",border:"none",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:7,boxShadow:"0 2px 8px rgba(13,75,94,0.22)"}}
+                      >
+                        <span>✏️</span> Open Visual Designer (Letterhead & Variables)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowConnectTplModal(true)}
+                        style={{padding:"10px 14px",borderRadius:8,fontSize:".84rem",fontWeight:700,background:"#EFF6FF",color:"#1D4ED8",border:"1.5px solid #93C5FD",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:6}}
+                      >
+                        <span>🔗</span> Pick from Media Library / Existing
+                      </button>
+                      {filteredRegs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handlePreview(filteredRegs[0], activeEvent)}
+                          style={{padding:"10px 14px",borderRadius:8,fontSize:".84rem",fontWeight:700,background:"#F0FDF4",color:"#15803D",border:"1.5px solid #86EFAC",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:6}}
+                        >
+                          <span>👁️</span> Live Preview PDF
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Envelope & Bulk Export Card */}
+                  <div style={{background:"white",border:"1px solid #E2E8F0",borderRadius:14,padding:22,boxShadow:"0 4px 14px rgba(0,0,0,0.04)",display:"flex",flexDirection:"column",justifyContent:"space-between",gap:14}}>
+                    <div>
+                      <h3 style={{margin:"0 0 6px",fontSize:"1.05rem",color:"#0F172A",display:"flex",alignItems:"center",gap:8}}>
+                        <span>✉️</span> Envelopes & Bulk Printing
+                      </h3>
+                      <p style={{margin:"0 0 14px",fontSize:".82rem",color:"#64748B",lineHeight:1.45}}>
+                        Customize postal envelope labels and download bulk PDFs or printable envelopes for <strong>{currentDocTpl?.name}</strong>.
+                      </p>
+                      <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:14}}>
+                        <div style={{background:"#F0FDF4",border:"1px solid #BBF7D0",borderRadius:8,padding:"8px 12px",flex:1,minWidth:110}}>
+                          <div style={{fontSize:".7rem",color:"#15803D",fontWeight:700}}>ENVELOPES PRINTED</div>
+                          <div style={{fontSize:"1.2rem",fontWeight:900,color:"#166534"}}>{cEnvPrinted}</div>
+                        </div>
+                        <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"8px 12px",flex:1,minWidth:110}}>
+                          <div style={{fontSize:".7rem",color:"#B45309",fontWeight:700}}>ENVELOPES PENDING</div>
+                          <div style={{fontSize:"1.2rem",fontWeight:900,color:"#92400E"}}>{cEnvPending}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTplModalMode("envelope");
+                            setSelectedPdfTplId(activeDocId);
+                            setShowWorkspaceTplModal(true);
+                          }}
+                          style={{flex:1,padding:"9px 12px",borderRadius:8,fontSize:".82rem",fontWeight:700,background:"#F0FDF4",color:"#166534",border:"1.5px solid #86EFAC",cursor:"pointer"}}
+                        >
+                          ✉️ Edit Envelope Layout
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (filteredRegs.length === 0) return alert("No recipients available.");
+                            setBulkSelectMode("envelopes");
+                          }}
+                          disabled={downloadingEnvelopes}
+                          style={{flex:1,padding:"9px 12px",borderRadius:8,fontSize:".82rem",fontWeight:800,background:"#15803D",color:"white",border:"none",cursor:downloadingEnvelopes?"wait":"pointer"}}
+                        >
+                          {downloadingEnvelopes ? "Generating..." : "🖨️ Print Envelopes"}
+                        </button>
+                      </div>
+                      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                        <button
+                          type="button"
+                          onClick={handleBulkDownload}
+                          disabled={downloadingBulk}
+                          style={{flex:1,padding:"8px 12px",borderRadius:8,fontSize:".8rem",fontWeight:700,background:"white",color:"#0D4B5E",border:"1px solid #CBD5E1",cursor:downloadingBulk?"wait":"pointer"}}
+                        >
+                          {downloadingBulk ? `Generating ZIP (${downloadProgress}/${filteredRegs.length})...` : "📦 Bulk Download PDFs (ZIP)"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowTemplatesManagerModal(true)}
+                          style={{padding:"8px 12px",borderRadius:8,fontSize:".8rem",fontWeight:700,background:"#F8FAFC",color:"#475569",border:"1px solid #CBD5E1",cursor:"pointer"}}
+                        >
+                          📑 All Templates
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ── TAB 3: WHATSAPP MESSAGE (Unified Editor + Live Preview) ── */}
+              {workspaceTab === "whatsapp" && (
+                <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1.3fr 1fr",gap:18,marginBottom:24}}>
+                  {/* Editor */}
+                  <div style={{background:"white",border:"1px solid #CBD5E1",borderRadius:14,padding:20,boxShadow:"0 4px 14px rgba(0,0,0,0.04)"}}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:12}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                        <span style={{fontSize:".85rem",fontWeight:800,color:"#15803D"}}>💬 Message Preset:</span>
+                        <select
+                          value={inlineWaTplId}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setInlineWaTplId(nextId);
+                            const found = workspaceWaTemplates.find(t => t.id === nextId);
+                            setInlineWaDraft(found?.text || found?.body || "");
+                          }}
+                          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid #86EFAC",background:"#F0FDF4",color:"#166534",fontWeight:700,fontSize:".82rem",cursor:"pointer",maxWidth:mob?"100%":340}}
+                        >
+                          <optgroup label="📁 Workspace Templates">
+                            {workspaceWaTemplates.filter(t => t.source === "workspace").map(t => (
+                              <option key={t.id} value={t.id}>{t.name || t.id}</option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="📱 WhatsApp Admin Templates">
+                            {workspaceWaTemplates.filter(t => t.source === "global").map(t => (
+                              <option key={t.id} value={t.id}>{t.name || t.id}</option>
+                            ))}
+                          </optgroup>
+                          {workspaceWaTemplates.some(t => t.source === "other_ws") && (
+                            <optgroup label="📂 Other Workspaces">
+                              {workspaceWaTemplates.filter(t => t.source === "other_ws").map(t => (
+                                <option key={t.id} value={t.id}>{t.name || t.id}</option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTplModalMode("whatsapp");
+                          setShowWorkspaceTplModal(true);
+                        }}
+                        style={{padding:"6px 10px",borderRadius:7,border:"1px solid #CBD5E1",background:"#F8FAFC",color:"#475569",fontSize:".76rem",fontWeight:700,cursor:"pointer"}}
+                      >
+                        ⚙️ Manage Presets
+                      </button>
+                    </div>
+
+                    {/* Choose Which Document Image to Attach via Ctrl+V */}
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",background:"#EFF6FF",border:"1px solid #BFDBFE",borderRadius:9,padding:"8px 12px",marginBottom:12}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                        <span style={{fontSize:".8rem",fontWeight:800,color:"#1E40AF"}}>🖼️ Attach Pass Image (Ctrl+V):</span>
+                        <select
+                          value={waAttachDocId}
+                          onChange={(e) => setWaAttachDocId(e.target.value)}
+                          style={{padding:"5px 10px",borderRadius:7,border:"1.5px solid #93C5FD",background:"white",color:"#1E3A8A",fontWeight:700,fontSize:".8rem",cursor:"pointer"}}
+                        >
+                          <option value="active">📌 Current Tab ({currentDocTpl?.name || "Official Invite"})</option>
+                          {availableDocTemplates.map(doc => (
+                            <option key={doc.id} value={doc.id}>
+                              {doc.icon || "📄"} {doc.name} {doc.bgUrl ? "✓" : "(Needs Image)"}
+                            </option>
+                          ))}
+                          <option value="none">🚫 None (Text Message Only)</option>
+                        </select>
+                      </div>
+                      <span style={{fontSize:".72rem",color:selectedWaAttachDoc?.bgUrl ? "#15803D" : "#64748B",fontWeight:700}}>
+                        {waAttachDocId === "none"
+                          ? "Text only"
+                          : selectedWaAttachDoc?.bgUrl
+                            ? `✓ Auto-copies "${selectedWaAttachDoc.name}" on Send`
+                            : "⚠️ Upload image in Design tab first"}
+                      </span>
+                    </div>
+
+                    <div style={{marginBottom:10}}>
+                      <div style={{fontSize:".73rem",fontWeight:700,color:"#64748B",marginBottom:6}}>Click a variable to insert it into your message:</div>
+                      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                        {["{STUDENT_NAME}", "{TXN_ID}", "{VIBHAG}", "{STREAM}", "{EVENT_NAME}", "{INVITE_PDF_LINK}", "{PORTAL_URL}", "{HELPLINE_PHONES}"].map(v => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setInlineWaDraft(prev => (prev ? prev + " " + v : v))}
+                            style={{padding:"3px 8px",borderRadius:6,border:"1px solid #CBD5E1",background:"#F8FAFC",color:"#0F172A",fontSize:".72rem",fontWeight:700,cursor:"pointer",fontFamily:"monospace"}}
+                          >
+                            + {v}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <textarea
+                      value={inlineWaDraft}
+                      onChange={e => setInlineWaDraft(e.target.value)}
+                      rows={11}
+                      style={{width:"100%",padding:"12px 14px",borderRadius:10,border:"1.5px solid #CBD5E1",fontSize:".84rem",lineHeight:1.5,fontFamily:"inherit",boxSizing:"border-box",resize:"vertical"}}
+                      placeholder="Write your WhatsApp message here..."
+                    />
+
+                    <div style={{display:"flex",justifyContent:"flex-end",gap:10,marginTop:12}}>
+                      <button
+                        type="button"
+                        onClick={handleSaveInlineWaTemplate}
+                        disabled={savingInlineWa}
+                        style={{padding:"9px 18px",borderRadius:8,background:"#15803D",color:"white",border:"none",fontSize:".84rem",fontWeight:800,cursor:savingInlineWa?"wait":"pointer"}}
+                      >
+                        {savingInlineWa ? "Saving..." : "💾 Save Message"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Preview & Dispatch */}
+                  <div style={{background:"#E5DDD5",border:"1px solid #CBD5E1",borderRadius:14,padding:18,display:"flex",flexDirection:"column",justifyContent:"space-between",gap:14}}>
+                    <div>
+                      <div style={{fontSize:".75rem",fontWeight:800,color:"#334155",textTransform:"uppercase",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:6}}>
+                        <span>📱 Live WhatsApp Preview</span>
+                        <span style={{fontWeight:600,textTransform:"none",color:"#475569"}}>Sample: {String(previewSampleReg["Full Name"] || previewSampleReg.Name || "Member").replace(/\|/g, " ")}</span>
+                      </div>
+                      {waTargetInfo.isStatusRestricted && (
+                        <div style={{marginBottom:10,padding:"8px 11px",borderRadius:8,background:waTargetInfo.bg,border:`1.5px solid ${waTargetInfo.border}`,color:waTargetInfo.color,fontSize:".76rem",fontWeight:700,lineHeight:1.4}}>
+                          🎯 Auto-Targeted strictly to <strong>{waTargetInfo.recipients.length} {waTargetInfo.label}</strong> student{waTargetInfo.recipients.length === 1 ? "" : "s"} only. Approved students are safely excluded.
+                        </div>
+                      )}
+                      <div style={{background:"#DCF8C6",borderRadius:"0 12px 12px 12px",padding:"12px 14px",fontSize:".82rem",lineHeight:1.5,color:"#111827",whiteSpace:"pre-wrap",boxShadow:"0 1px 4px rgba(0,0,0,0.1)",maxHeight:320,overflowY:"auto"}}>
+                        {liveWaPreviewText || "Start typing on the left to preview your WhatsApp message."}
+                      </div>
+                    </div>
+
+                    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                      <button
+                        type="button"
+                        disabled={waTargetInfo.recipients.length === 0}
+                        onClick={() => {
+                          if (waTargetInfo.recipients.length === 0) return alert(`No ${waTargetInfo.label} students available to send.`);
+                          setShowBulkWhatsAppModal(true);
+                        }}
+                        style={{
+                          width:"100%",
+                          padding:"11px 16px",
+                          borderRadius:10,
+                          background: waTargetInfo.recipients.length === 0 ? "#94A3B8" : (waTargetInfo.isStatusRestricted ? waTargetInfo.color : "#16A34A"),
+                          color:"white",
+                          border:"none",
+                          fontSize:".88rem",
+                          fontWeight:800,
+                          cursor: waTargetInfo.recipients.length === 0 ? "not-allowed" : "pointer",
+                          boxShadow: waTargetInfo.recipients.length === 0 ? "none" : "0 3px 10px rgba(22,163,74,0.3)"
+                        }}
+                      >
+                        {waTargetInfo.recipients.length === 0
+                          ? `No ${waTargetInfo.label} Students (0)`
+                          : waTargetInfo.isStatusRestricted
+                            ? `🚀 Send ${waTargetInfo.label} WhatsApp (${waTargetInfo.recipients.length})`
+                            : `🚀 Send WhatsApp to ${selectedIds.length > 0 ? `${selectedIds.length} Selected` : `All (${waTargetInfo.recipients.length})`}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSubworkspaceAuditFile(activeEvent, currentDocTpl, filteredRegs)}
+                        style={{width:"100%",padding:"8px 12px",borderRadius:8,background:"white",color:"#0D4B5E",border:"1px solid #CBD5E1",fontSize:".78rem",fontWeight:700,cursor:"pointer"}}
+                      >
+                        📜 Download WhatsApp Dispatch Audit Log (.txt)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ── TAB 4: MEMBER DASHBOARD & RELEASE ── */}
+              {workspaceTab === "dashboard" && (
+                <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr",gap:18,marginBottom:24}}>
+                  {/* Dashboard Section Picker */}
+                  <div style={{background:"white",border:"1px solid #E2E8F0",borderRadius:14,padding:22,boxShadow:"0 4px 14px rgba(0,0,0,0.04)"}}>
+                    <h3 style={{margin:"0 0 6px",fontSize:"1.08rem",color:"#0F172A"}}>📍 Where Members See This Document</h3>
+                    <p style={{margin:"0 0 16px",fontSize:".82rem",color:"#64748B",lineHeight:1.45}}>
+                      Choose which section of the member's personal dashboard displays <strong>{currentDocTpl?.name}</strong> once released.
+                    </p>
+
+                    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+                      {[
+                        { id: "invites", icon: "💌", title: "Special Invites", desc: "Event invitations, entry passes, coupons, and circulars." },
+                        { id: "awards", icon: "🎓", title: "Education Awards", desc: "Certificates, felicitation passes, and award letters." }
+                      ].map(sec => {
+                        const isSelectedSec = activeSection === sec.id;
+                        const isLocked = !currentDocTpl?.customTpl;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => updateCurrentCustomTpl({ targetSection: sec.id })}
+                            style={{
+                              textAlign:"left",
+                              padding:14,
+                              borderRadius:12,
+                              border: isSelectedSec ? "2px solid #0D4B5E" : "1.5px solid #E2E8F0",
+                              background: isSelectedSec ? "#F0F9FF" : "white",
+                              cursor: isLocked ? "default" : "pointer",
+                              opacity: isLocked && !isSelectedSec ? 0.5 : 1,
+                              transition:"all 0.15s"
+                            }}
+                          >
+                            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+                              <span style={{fontSize:"1.4rem"}}>{sec.icon}</span>
+                              {isSelectedSec && (
+                                <span style={{fontSize:".68rem",fontWeight:800,background:"#0D4B5E",color:"white",padding:"2px 7px",borderRadius:999}}>
+                                  ✓ Active
+                                </span>
+                              )}
+                            </div>
+                            <div style={{fontSize:".9rem",fontWeight:800,color:"#0F172A",marginBottom:3}}>{sec.title}</div>
+                            <div style={{fontSize:".75rem",color:"#64748B",lineHeight:1.35}}>{sec.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {!currentDocTpl?.customTpl && (
+                      <div style={{marginTop:12,fontSize:".76rem",color:"#64748B",background:"#F8FAFC",padding:"8px 12px",borderRadius:8,border:"1px solid #E2E8F0"}}>
+                        ℹ️ Built-in templates automatically appear in their standard dashboard section. Custom passes can be switched anytime.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Release Status & Member Dashboard Preview */}
+                  <div style={{background:"white",border:"1px solid #E2E8F0",borderRadius:14,padding:22,boxShadow:"0 4px 14px rgba(0,0,0,0.04)",display:"flex",flexDirection:"column",justifyContent:"space-between",gap:16}}>
+                    <div>
+                      <h3 style={{margin:"0 0 6px",fontSize:"1.08rem",color:"#0F172A"}}>📢 Live Release Status</h3>
+                      <p style={{margin:"0 0 14px",fontSize:".82rem",color:"#64748B"}}>
+                        Releasing publishes this document immediately to each recipient's personal dashboard.
+                      </p>
+
+                      <div style={{display:"grid",gridTemplateColumns:"repeat(3, 1fr)",gap:10,marginBottom:14}}>
+                        <div style={{background:"#F0FDF4",border:"1px solid #BBF7D0",borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
+                          <div style={{fontSize:"1.35rem",fontWeight:900,color:"#15803D"}}>{totalReleased}</div>
+                          <div style={{fontSize:".72rem",fontWeight:700,color:"#166534"}}>Live on Dashboard</div>
+                        </div>
+                        <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
+                          <div style={{fontSize:"1.35rem",fontWeight:900,color:"#D97706"}}>{totalPending}</div>
+                          <div style={{fontSize:".72rem",fontWeight:700,color:"#92400E"}}>Pending Release</div>
+                        </div>
+                        <div style={{background:"#EFF6FF",border:"1px solid #BFDBFE",borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
+                          <div style={{fontSize:"1.35rem",fontWeight:900,color:"#1D4ED8"}}>{totalOpened}</div>
+                          <div style={{fontSize:".72rem",fontWeight:700,color:"#1E40AF"}}>Opened by Member</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+                      <button
+                        type="button"
+                        onClick={handleReleaseAll}
+                        disabled={releasingAll || refreshing}
+                        style={{flex:1,padding:"11px 16px",borderRadius:9,background:"#0D4B5E",color:"white",border:"none",fontSize:".85rem",fontWeight:800,cursor:releasingAll?"wait":"pointer",boxShadow:"0 2px 8px rgba(13,75,94,0.22)"}}
+                      >
+                        {releasingAll ? "Releasing..." : `📢 Release to All (${totalPending} Pending)`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenPicker}
+                        style={{padding:"11px 16px",borderRadius:9,background:"#FEF3C7",color:"#92400E",border:"1.5px solid #F59E0B",fontSize:".85rem",fontWeight:800,cursor:"pointer"}}
+                        title="Inspect any member's dashboard without OTP"
+                      >
+                        👁️ Preview as Member
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
           );
         })()}
 
-        {loading ? <p>Loading inviteLetters...</p> : (
+        {workspaceTab === "recipients" && (loading ? <p>Loading inviteLetters...</p> : (
           <div style={{borderRadius:12,boxShadow:"0 10px 30px rgba(0,0,0,0.06)",overflow:"hidden",border:"1px solid #E0E0E0",background:"white",overflowX:"auto"}}>
             <table style={{width:"100%",borderCollapse:"collapse",fontSize:".85rem",minWidth:1000}}>
               <thead>
@@ -57114,13 +57709,13 @@ This cannot be undone.`)) return;
                       title="Select / Deselect all"
                     />
                   </th>
-                  <th style={{padding:"14px 12px",textAlign:"center",color:"white",fontWeight:700,width:"240px"}}>Actions</th>
+                  <th style={{padding:"14px 10px",textAlign:"center",color:"white",fontWeight:700,width:"105px"}}>Actions</th>
                   {[
                     { key: "Participant & ID", label: "Participant & ID", align: "left" },
                     { key: "Mobile Number", label: "📱 Mobile Number", align: "left" },
                     { key: "Event", label: "Event", align: "left" },
                     { key: "Date Approved", label: "Date Approved", align: "center" },
-                    { key: "Status", label: "Status", align: "center" },
+                    { key: "Pass Release", label: "Pass Release", align: "center" },
                     { key: "Viewed", label: "👁️ Viewed", align: "center" },
                     { key: "Downloaded", label: "📥 Downloaded", align: "center" },
                     ...visibleExtraCols.map(colKey => ({ key: colKey, label: colKey, align: "left" }))
@@ -57288,10 +57883,57 @@ This cannot be undone.`)) return;
                         />
                       </td>
 
-                      {/* Actions */}
-                      <td style={{padding:"10px 8px",textAlign:"center"}} onClick={(e)=>e.stopPropagation()}>
-                        <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"center"}}>
-                          <div style={{display:"flex",gap:4,alignItems:"center",justifyContent:"center",flexWrap:"wrap"}}>
+                      {/* Actions (Compact Toggle + Floating Ribbon) */}
+                      <td style={{padding:"10px 8px",textAlign:"center",position:"relative"}} onClick={(e)=>e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenActionRowId(prev => prev === rowId ? null : rowId);
+                          }}
+                          style={{
+                            padding:"6px 11px",
+                            borderRadius:8,
+                            fontSize:".76rem",
+                            fontWeight:800,
+                            background: openActionRowId === rowId ? "#0D4B5E" : "#F8FAFC",
+                            color: openActionRowId === rowId ? "white" : "#0D4B5E",
+                            border: "1.5px solid #0D4B5E",
+                            cursor:"pointer",
+                            display:"inline-flex",
+                            alignItems:"center",
+                            gap:5,
+                            whiteSpace:"nowrap",
+                            boxShadow: openActionRowId === rowId ? "0 3px 10px rgba(13,75,94,0.28)" : "none"
+                          }}
+                          title="Open action ribbon for this recipient"
+                        >
+                          <span>{openActionRowId === rowId ? "✕" : "⚡"}</span>
+                          <span>{openActionRowId === rowId ? "Close" : "Actions ▾"}</span>
+                        </button>
+
+                        {openActionRowId === rowId && (
+                        <div
+                          style={{
+                            position:"absolute",
+                            left:"calc(100% - 6px)",
+                            top:"50%",
+                            transform:"translateY(-50%)",
+                            zIndex:50,
+                            background:"white",
+                            border:"1.5px solid #0D4B5E",
+                            borderRadius:10,
+                            padding:"8px 10px",
+                            boxShadow:"0 12px 30px rgba(15,23,42,0.22)",
+                            display:"flex",
+                            alignItems:"center",
+                            gap:6,
+                            flexWrap:"nowrap",
+                            whiteSpace:"nowrap"
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"nowrap"}}>
                             <button 
                               onClick={(e)=>{e.stopPropagation(); handlePreview(r, activeEvent);}} 
                               style={{padding:"4px 8px",borderRadius:6,fontSize:".74rem",background:"white",border:"1.5px solid #CBD5E1",color:"#334155",cursor:"pointer",fontWeight:700,display:"flex",alignItems:"center",gap:3}}
@@ -57462,6 +58104,7 @@ This cannot be undone.`)) return;
                             })()}
                           </div>
                         </div>
+                        )}
                       </td>
 
                       {/* Participant & ID */}
@@ -57566,23 +58209,32 @@ This cannot be undone.`)) return;
                         {date}
                       </td>
 
-                      {/* Status */}
+                      {/* Pass Release & Reg Status */}
                       <td style={{padding:"12px 10px",textAlign:"center"}}>
                         {(() => {
                           const activeDocId = currentDocTpl?.id || 'invite';
                           const { isReleased: docIsReleased, isHeld: docIsHeld } = getDocReleaseStatus(r, activeDocId);
-                          return docIsHeld ? (
-                            <span style={{padding:"4px 10px",borderRadius:12,fontSize:".75rem",fontWeight:800,background:"#FEE2E2",color:"#DC2626",border:"1px solid #FCA5A5",display:"inline-flex",alignItems:"center",gap:4}}>
-                              <span>🔴</span> Hold
-                            </span>
-                          ) : docIsReleased ? (
-                            <span style={{padding:"4px 10px",borderRadius:12,fontSize:".75rem",fontWeight:800,background:"#DCFCE7",color:"#15803D",border:"1px solid #86EFAC",display:"inline-flex",alignItems:"center",gap:4}}>
-                              <span>🟢</span> Released
-                            </span>
-                          ) : (
-                            <span style={{padding:"4px 10px",borderRadius:12,fontSize:".75rem",fontWeight:800,background:"#FEF3C7",color:"#B45309",border:"1px solid #FDE68A",display:"inline-flex",alignItems:"center",gap:4}}>
-                              <span>⏳</span> Pending
-                            </span>
+                          const isGuestRec = Boolean(r.isSpecialGuest || r.isInviteGuest || r.isGlobalGuest || r.globalGuestId);
+                          const regBadgeLabel = isGuestRec ? "⭐ Guest" : "✅ Approved";
+                          return (
+                            <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+                              {docIsHeld ? (
+                                <span style={{padding:"4px 10px",borderRadius:12,fontSize:".73rem",fontWeight:800,background:"#FEE2E2",color:"#DC2626",border:"1px solid #FCA5A5",display:"inline-flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>
+                                  <span>🔴</span> On Hold
+                                </span>
+                              ) : docIsReleased ? (
+                                <span style={{padding:"4px 10px",borderRadius:12,fontSize:".73rem",fontWeight:800,background:"#DCFCE7",color:"#15803D",border:"1px solid #86EFAC",display:"inline-flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>
+                                  <span>🟢</span> Live on Dashboard
+                                </span>
+                              ) : (
+                                <span style={{padding:"4px 10px",borderRadius:12,fontSize:".73rem",fontWeight:800,background:"#FEF3C7",color:"#B45309",border:"1px solid #FDE68A",display:"inline-flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>
+                                  <span>⏳</span> Not Released
+                                </span>
+                              )}
+                              <span style={{fontSize:".66rem",fontWeight:700,color:isGuestRec?"#0369A1":"#15803D",background:isGuestRec?"#E0F2FE":"#F0FDF4",padding:"1px 7px",borderRadius:8,border:isGuestRec?"1px solid #BAE6FD":"1px solid #BBF7D0",whiteSpace:"nowrap"}}>
+                                Reg: {regBadgeLabel}
+                              </span>
+                            </div>
                           );
                         })()}
                       </td>
@@ -57626,7 +58278,7 @@ This cannot be undone.`)) return;
                         This workspace is currently blank & ready
                       </div>
                       <div style={{fontSize:".82rem",color:"#64748B",maxWidth:480,margin:"0 auto",lineHeight:1.5}}>
-                        No attendees or passes have been added to <strong>{activeEvent?.title || "this workspace"}</strong> yet. Use <strong>+ Single Guest</strong>, <strong>Import Contact Group</strong>, <strong>Import Donors</strong>, or <strong>Connect Existing Template</strong> to add participants.
+                        No recipients added to <strong>{activeEvent?.title || "this workspace"}</strong> yet. Click <strong>➕ Add Recipients</strong> above to import from an Event, Contact Group, Donors, or add a single guest.
                       </div>
                     </td>
                   </tr>
@@ -57634,7 +58286,112 @@ This cannot be undone.`)) return;
               </tbody>
             </table>
           </div>
-        )}
+        ))}
+
+      {/* Unified Add Recipients Modal */}
+      {showAddRecipientsModal && (
+        <div
+          style={{position:"fixed",inset:0,background:"rgba(15,23,42,0.55)",zIndex:100003,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          onClick={() => setShowAddRecipientsModal(false)}
+        >
+          <div
+            style={{background:"white",borderRadius:16,maxWidth:560,width:"100%",padding:24,boxShadow:"0 20px 45px rgba(0,0,0,0.28)"}}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,borderBottom:"1px solid #E2E8F0",paddingBottom:12}}>
+              <div>
+                <h3 style={{margin:0,fontSize:"1.15rem",fontWeight:800,color:"#0D4B5E"}}>➕ Add Recipients</h3>
+                <div style={{fontSize:".8rem",color:"#64748B",marginTop:2}}>Choose where to bring people into <strong>{activeEvent?.title}</strong></div>
+              </div>
+              <button type="button" onClick={() => setShowAddRecipientsModal(false)} style={{background:"#F1F5F9",border:"none",borderRadius:"50%",width:32,height:32,cursor:"pointer",fontWeight:800}}>✕</button>
+            </div>
+
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRecipientsModal(false);
+                  setShowImportEventRegsModal(true);
+                }}
+                style={{textAlign:"left",padding:14,borderRadius:12,border:"1.5px solid #BAE6FD",background:"#F0F9FF",cursor:"pointer"}}
+              >
+                <div style={{fontSize:"1.4rem",marginBottom:6}}>🎯</div>
+                <div style={{fontSize:".9rem",fontWeight:800,color:"#0369A1"}}>From Event Registrations</div>
+                <div style={{fontSize:".75rem",color:"#475569",marginTop:3}}>Import approved applicants from any event or section.</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRecipientsModal(false);
+                  setShowImportContactGroupModal(true);
+                }}
+                style={{textAlign:"left",padding:14,borderRadius:12,border:"1.5px solid #A7F3D0",background:"#ECFDF5",cursor:"pointer"}}
+              >
+                <div style={{fontSize:"1.4rem",marginBottom:6}}>👥</div>
+                <div style={{fontSize:".9rem",fontWeight:800,color:"#047857"}}>From Contact Groups</div>
+                <div style={{fontSize:".75rem",color:"#475569",marginTop:3}}>Import committee, Vibhag, or tagged directory groups.</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowAddRecipientsModal(false);
+                  setLoadingDonations(true);
+                  setShowImportDonorsModal(true);
+                  try {
+                    const token = auth?.idToken || localStorage.getItem("trustPublicAuthToken") || "";
+                    const dons = await fbFetchDonations(token);
+                    setAllDonationsList(dons || []);
+                  } catch(e) {
+                    console.error(e);
+                  } finally {
+                    setLoadingDonations(false);
+                  }
+                }}
+                style={{textAlign:"left",padding:14,borderRadius:12,border:"1.5px solid #BBF7D0",background:"#F0FDF4",cursor:"pointer"}}
+              >
+                <div style={{fontSize:"1.4rem",marginBottom:6}}>💰</div>
+                <div style={{fontSize:".9rem",fontWeight:800,color:"#15803D"}}>From Donors Database</div>
+                <div style={{fontSize:".75rem",color:"#475569",marginTop:3}}>Import verified donors for thank-you letters or 80G receipts.</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRecipientsModal(false);
+                  setShowImportGuestModal(true);
+                }}
+                style={{textAlign:"left",padding:14,borderRadius:12,border:"1.5px solid #CBD5E1",background:"#F8FAFC",cursor:"pointer"}}
+              >
+                <div style={{fontSize:"1.4rem",marginBottom:6}}>👤</div>
+                <div style={{fontSize:".9rem",fontWeight:800,color:"#0F172A"}}>Add Single Guest</div>
+                <div style={{fontSize:".75rem",color:"#475569",marginTop:3}}>Manually enter one special guest or VIP invitee.</div>
+              </button>
+            </div>
+
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",paddingTop:12,borderTop:"1px solid #E2E8F0"}}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRecipientsModal(false);
+                  setShowGlobalGuestsModal(true);
+                }}
+                style={{background:"transparent",border:"none",color:"#0D4B5E",fontWeight:800,fontSize:".82rem",cursor:"pointer",padding:0}}
+              >
+                📖 Manage Master Contact Directory ({globalGuests.length} contacts) →
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddRecipientsModal(false)}
+                style={{padding:"7px 14px",borderRadius:8,border:"1px solid #CBD5E1",background:"white",color:"#475569",fontWeight:700,fontSize:".8rem",cursor:"pointer"}}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       </div>
 
       {previewCertUrl && (
@@ -57658,9 +58415,16 @@ This cannot be undone.`)) return;
       {showBulkWhatsAppModal && (
         <BulkWhatsAppBroadcastModal
           event={activeEvent}
-          recipients={selectedIds.length > 0 ? filteredRegs.filter(r => selectedIds.includes(r.id || r['Transaction ID'])) : filteredRegs}
+          recipients={waTargetInfo.recipients}
           C={C}
           auth={auth}
+          activeDocTpl={selectedWaAttachDoc}
+          availableDocTemplates={availableDocTemplates}
+          preselectedTemplate={{
+            id: inlineWaTplId,
+            name: (workspaceWaTemplates.find(t => t.id === inlineWaTplId)?.name || "Selected Message"),
+            text: inlineWaDraft
+          }}
           onLogSent={async (r, msgType, actualMessage) => {
             const updatedBy = auth?.email || "Admin";
             const now = new Date();
@@ -58485,14 +59249,18 @@ This cannot be undone.`)) return;
             {(() => {
               const groupsMap = {};
               globalGuests.forEach(g => {
-                const gGroups = typeof getResolvedContactGroups === 'function' ? getResolvedContactGroups(g) : getContactGroups(g);
+                const gGroups = getImportableTagGroups(g);
                 gGroups.forEach(grp => {
                   if (!groupsMap[grp]) groupsMap[grp] = [];
                   groupsMap[grp].push(g);
                 });
               });
-              
-              let groupNames = Object.keys(groupsMap).sort();
+
+              let groupNames = Object.keys(groupsMap).sort((a, b) => {
+                if (a === "Untagged") return 1;
+                if (b === "Untagged") return -1;
+                return a.localeCompare(b);
+              });
               if (importGroupSearch.trim()) {
                 const q = importGroupSearch.toLowerCase().trim();
                 groupNames = groupNames.filter(name => name.toLowerCase().includes(q));
