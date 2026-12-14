@@ -39989,13 +39989,22 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
 
   const activeTemplate = preselectedTemplate || allBroadcastTemplates.find(t => t.id === selectedTplId) || allBroadcastTemplates[0];
 
-  // Derive active recipients strictly based on statusFilter
-  const activeRecipients = recipients.filter(r => {
+  // Derive status-filtered recipients, then apply optional inside-modal recipient selection
+  const statusFilteredRecipients = recipients.filter(r => {
     if (!r) return false;
     if (statusFilter === "All") return true;
     const st = r['Status'] || r.status || 'Pending';
     return st === statusFilter;
   });
+
+  const [showRecipientPicker, setShowRecipientPicker] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [includedKeys, setIncludedKeys] = useState(null); // null = all selected
+
+  const getRecPickKey = (r, idx) => String(r?.id || r?.['Transaction ID'] || idx);
+  const activeRecipients = includedKeys === null
+    ? statusFilteredRecipients
+    : statusFilteredRecipients.filter((r, idx) => includedKeys.includes(getRecPickKey(r, idx)));
 
   const gateway = C.whatsAppGateway || {};
   const isApiEnabled = gateway.enabled && gateway.instanceId && gateway.token;
@@ -40616,6 +40625,120 @@ function BulkWhatsAppBroadcastModal({ event, recipients = [], allRegs = [], C, a
                 </button>
               )}
             </div>
+          </div>
+
+          {/* SELECT SPECIFIC RECIPIENTS PICKER */}
+          <div style={{background:"#F8FAFC",border:"1.5px solid #CBD5E1",borderRadius:10,padding:"10px 14px"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+              <div style={{fontSize:".8rem",fontWeight:800,color:"#0F172A",display:"flex",alignItems:"center",gap:6}}>
+                <span>👥</span>
+                <span>Sending to: <strong style={{color:"#15803D"}}>{activeRecipients.length}</strong> of {statusFilteredRecipients.length} recipient{statusFilteredRecipients.length === 1 ? "" : "s"}</span>
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                {includedKeys !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncludedKeys(null);
+                      setCurrentIndex(0);
+                      setSentCount(0);
+                      setBroadcastDone(false);
+                    }}
+                    style={{padding:"4px 9px",borderRadius:6,border:"1px solid #CBD5E1",background:"white",color:"#475569",fontSize:".73rem",fontWeight:700,cursor:"pointer"}}
+                  >
+                    Reset All
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowRecipientPicker(prev => !prev)}
+                  style={{padding:"5px 11px",borderRadius:7,border:"1.5px solid #0D4B5E",background:showRecipientPicker?"#0D4B5E":"white",color:showRecipientPicker?"white":"#0D4B5E",fontSize:".75rem",fontWeight:800,cursor:"pointer"}}
+                >
+                  {showRecipientPicker ? "✕ Done Selecting" : "🎯 Select Specific Numbers ▾"}
+                </button>
+              </div>
+            </div>
+
+            {showRecipientPicker && (
+              <div style={{marginTop:10,paddingTop:10,borderTop:"1px solid #E2E8F0"}}>
+                <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:8,flexWrap:"wrap"}}>
+                  <input
+                    type="text"
+                    placeholder="🔍 Search by name, mobile, or Vibhag..."
+                    value={pickerSearch}
+                    onChange={e => setPickerSearch(e.target.value)}
+                    style={{flex:1,minWidth:180,padding:"6px 10px",borderRadius:7,border:"1px solid #CBD5E1",fontSize:".78rem",background:"white"}}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncludedKeys(null);
+                      setCurrentIndex(0);
+                      setSentCount(0);
+                      setBroadcastDone(false);
+                    }}
+                    style={{padding:"5px 10px",borderRadius:6,border:"1px solid #86EFAC",background:"#F0FDF4",color:"#15803D",fontSize:".74rem",fontWeight:800,cursor:"pointer"}}
+                  >
+                    ✓ Select All ({statusFilteredRecipients.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncludedKeys([]);
+                      setCurrentIndex(0);
+                      setSentCount(0);
+                      setBroadcastDone(false);
+                    }}
+                    style={{padding:"5px 10px",borderRadius:6,border:"1px solid #FECACA",background:"#FEF2F2",color:"#DC2626",fontSize:".74rem",fontWeight:800,cursor:"pointer"}}
+                  >
+                    ✕ Clear All
+                  </button>
+                </div>
+
+                <div style={{maxHeight:185,overflowY:"auto",border:"1px solid #E2E8F0",borderRadius:8,background:"white"}}>
+                  {statusFilteredRecipients.map((r, idx) => {
+                    const rKey = getRecPickKey(r, idx);
+                    const rName = String(r['Full Name'] || r['Participant Name'] || r['Name'] || r['Submitted By'] || 'Applicant').replace(/\|/g, ' ').trim();
+                    const rMob = getEffectivePhone(r, idx);
+                    const rVib = String(r['Vibhag New'] || r['Vibhag'] || r.vibhag || '').trim();
+                    if (pickerSearch.trim()) {
+                      const q = pickerSearch.toLowerCase().trim();
+                      if (!rName.toLowerCase().includes(q) && !rMob.includes(q) && !rVib.toLowerCase().includes(q)) return null;
+                    }
+                    const isChecked = includedKeys === null || includedKeys.includes(rKey);
+                    return (
+                      <label
+                        key={rKey}
+                        style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"6px 10px",borderBottom:"1px solid #F1F5F9",cursor:"pointer",background:isChecked?"#F0FDF4":"white",fontSize:".78rem"}}
+                      >
+                        <div style={{display:"flex",alignItems:"center",gap:8,minWidth:0}}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              const allKeys = statusFilteredRecipients.map((item, i) => getRecPickKey(item, i));
+                              const currentSet = new Set(includedKeys === null ? allKeys : includedKeys);
+                              if (e.target.checked) currentSet.add(rKey);
+                              else currentSet.delete(rKey);
+                              setIncludedKeys(currentSet.size === allKeys.length ? null : Array.from(currentSet));
+                              setCurrentIndex(0);
+                              setSentCount(0);
+                              setBroadcastDone(false);
+                            }}
+                            style={{width:15,height:15,accentColor:"#15803D",cursor:"pointer"}}
+                          />
+                          <span style={{fontWeight:700,color:"#0F172A",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{rName}</span>
+                          {rVib && <span style={{fontSize:".7rem",color:"#0369A1",background:"#E0F2FE",padding:"1px 6px",borderRadius:4,fontWeight:700,whiteSpace:"nowrap"}}>{rVib}</span>}
+                        </div>
+                        <span style={{fontFamily:"monospace",fontWeight:700,color:rMob?"#334155":"#DC2626",fontSize:".75rem",whiteSpace:"nowrap"}}>
+                          {rMob ? `+91 ${rMob}` : "No Mobile"}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* STEP 2: TEMPLATE SELECTION (Hidden when already selected in WhatsApp Message tab) */}
@@ -57501,7 +57624,7 @@ This cannot be undone.`)) return;
                     <div style={{marginBottom:10}}>
                       <div style={{fontSize:".73rem",fontWeight:700,color:"#64748B",marginBottom:6}}>Click a variable to insert it into your message:</div>
                       <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-                        {["{STUDENT_NAME}", "{TXN_ID}", "{VIBHAG}", "{STREAM}", "{EVENT_NAME}", "{INVITE_PDF_LINK}", "{PORTAL_URL}", "{HELPLINE_PHONES}"].map(v => (
+                        {["{STUDENT_NAME}", "{VIBHAG}", "{EVENT_NAME}", "{VIBHAG_STUDENT_SUMMARY}", "{VIBHAG_STUDENT_LIST}", "{VIBHAG_STUDENT_COUNT}", "{TXN_ID}", "{STREAM}", "{INVITE_PDF_LINK}", "{PORTAL_URL}", "{HELPLINE_PHONES}"].map(v => (
                           <button
                             key={v}
                             type="button"
@@ -58415,7 +58538,12 @@ This cannot be undone.`)) return;
       {showBulkWhatsAppModal && (
         <BulkWhatsAppBroadcastModal
           event={activeEvent}
-          recipients={waTargetInfo.recipients}
+          recipients={waTargetInfo.recipients.map(r => ({
+            ...r,
+            vibhagScope: currentDocTpl?.customTpl?.vibhagScope || "auto",
+            activeDocTpl: currentDocTpl
+          }))}
+          allRegs={regs || []}
           C={C}
           auth={auth}
           activeDocTpl={selectedWaAttachDoc}
