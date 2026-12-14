@@ -692,6 +692,24 @@ export const DEFAULT_STORAGE_ROUTING = {
       mediaProvider: "gdrive",
       folderName: "Matrimony_Profiles",
       supportsDataToggle: true
+    },
+    newspaper: {
+      label: "Meghu Pushp Newspaper",
+      desc: "Meghu Pushp newspaper PDF editions, subject lines, dates & archive",
+      icon: "📰",
+      dataProvider: "gdrive",
+      mediaProvider: "gdrive",
+      folderName: "Meghu_Pushp_Newspaper",
+      supportsDataToggle: true
+    },
+    bandharan: {
+      label: "Bandharan Social Rule Book",
+      desc: "Bandharan Vibhags, rules, formatted webpages, images & reader analytics",
+      icon: "📜",
+      dataProvider: "gdrive",
+      mediaProvider: "gdrive",
+      folderName: "Bandharan_Rulebook",
+      supportsDataToggle: true
     }
   }
 };
@@ -1267,6 +1285,8 @@ export const getCollectionSectionKey = (collection) => {
   if (c === "donations") return "donations";
   if (c === "volunteers" || c === "contacts") return "volunteers";
   if (c === "matrimony") return "matrimony";
+  if (c === "newspaper" || c === "newspaper_views") return "newspaper";
+  if (c === "bandharan" || c === "bandharan_views") return "bandharan";
   return "registrations";
 };
 
@@ -1323,6 +1343,150 @@ export const fbSaveMatrimonyStore = async (payloadData, idToken = "", forceProvi
   if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
   const res = await storageDbFetch(
     "matrimony/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbFetchNewspaperStore = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`newspaper/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && Array.isArray(doc.editions)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveNewspaperStore = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "newspaper/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbFetchNewspaperViews = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`newspaper_views/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && Array.isArray(doc.views)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveNewspaperViews = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "newspaper_views/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbFetchBandharanStore = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`bandharan/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && (Array.isArray(doc.sections) || Array.isArray(doc.vibhags))) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveBandharanStore = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "bandharan/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbFetchBandharanViews = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`bandharan_views/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && Array.isArray(doc.views)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveBandharanViews = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "bandharan_views/main",
     {
       method: "PATCH",
       headers,
@@ -11769,6 +11933,9 @@ var DEFAULT_SUBFOLDERS = [
   "Our_Team",
   "Volunteers_Directory",
   "Site_Branding",
+  "Matrimony_Profiles",
+  "Meghu_Pushp_Newspaper",
+  "Bandharan_Rulebook",
   "Database_Collections"
 ];
 

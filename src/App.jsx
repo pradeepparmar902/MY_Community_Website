@@ -1,40 +1,21 @@
 import { useEffect, useState } from 'react'
 import CharitableTrust from './CharitableTrust'
 import MatrimonyPage from './matrimony/MatrimonyPage'
-
-const isMatrimonyEnabled = () => {
-  if (typeof window !== 'undefined') {
-    const stored = window.localStorage?.getItem('trust_matrimony_enabled')
-    if (stored === 'false') return false
-    if (stored === 'true') return true
-  }
-  if (import.meta.env.VITE_DISABLE_MATRIMONY === 'true') return false
-  if (typeof window !== 'undefined') {
-    const host = (window.location.hostname || '').toLowerCase()
-    if (host.includes('vdiyagohil') || host.includes('vidyagohil')) return false
-  }
-  return true
-}
-
-const isMatrimonyRoute = () => {
-  if (!isMatrimonyEnabled()) return false
-  if (typeof window === 'undefined') return false
-  const hash = (window.location.hash || '').toLowerCase()
-  const path = (window.location.pathname || '').toLowerCase()
-  const params = new URLSearchParams(window.location.search)
-  return (
-    hash.startsWith('#/matrimony') ||
-    hash === '#matrimony' ||
-    path.endsWith('/matrimony') ||
-    params.get('page') === 'matrimony'
-  )
-}
+import NewspaperPage from './newspaper/NewspaperPage'
+import BandharanPage from './bandharan/BandharanPage'
+import ElectionCardPage from './election-card/ElectionCardPage'
+import CommunityShell from './components/CommunityShell'
+import { navigateToPortal, resolveActivePortalId } from './config/portalModules'
 
 function App() {
-  const [showMatrimony, setShowMatrimony] = useState(isMatrimonyRoute)
+  const [activePortalId, setActivePortalId] = useState(resolveActivePortalId)
+  const [lang, setLang] = useState(() => {
+    if (typeof window === 'undefined') return 'en'
+    return window.localStorage?.getItem('community_portal_lang') === 'gu' ? 'gu' : 'en'
+  })
 
   useEffect(() => {
-    const syncRoute = () => setShowMatrimony(isMatrimonyRoute())
+    const syncRoute = () => setActivePortalId(resolveActivePortalId())
     window.addEventListener('hashchange', syncRoute)
     window.addEventListener('popstate', syncRoute)
     return () => {
@@ -43,25 +24,44 @@ function App() {
     }
   }, [])
 
-  const handleBackToMain = () => {
-    const url = new URL(window.location.href)
-    url.searchParams.delete('page')
-    if (url.pathname.toLowerCase().endsWith('/matrimony')) {
-      url.pathname = url.pathname.replace(/\/matrimony$/i, '/')
-    }
-    url.hash = ''
-    window.history.pushState({}, '', url.toString())
-    setShowMatrimony(false)
+  const handleToggleLang = () => {
+    setLang((prev) => {
+      const next = prev === 'en' ? 'gu' : 'en'
+      if (typeof window !== 'undefined') {
+        window.localStorage?.setItem('community_portal_lang', next)
+      }
+      return next
+    })
   }
 
-  if (showMatrimony) {
-    return <MatrimonyPage onBack={handleBackToMain} />
+  const handleBackToMain = () => {
+    navigateToPortal('home')
+  }
+
+  const renderActivePage = () => {
+    switch (activePortalId) {
+      case 'matrimony':
+        return <MatrimonyPage onBack={handleBackToMain} />
+      case 'newspaper':
+        return <NewspaperPage lang={lang} onBack={handleBackToMain} />
+      case 'bandharan':
+        return <BandharanPage lang={lang} onBack={handleBackToMain} />
+      case 'election-card':
+        return <ElectionCardPage lang={lang} onBack={handleBackToMain} />
+      case 'home':
+      default:
+        return <CharitableTrust />
+    }
   }
 
   return (
-    <>
-      <CharitableTrust />
-    </>
+    <CommunityShell
+      activePortalId={activePortalId}
+      lang={lang}
+      onToggleLang={handleToggleLang}
+    >
+      {renderActivePage()}
+    </CommunityShell>
   )
 }
 

@@ -141,6 +141,127 @@ if (is_array($cfg)) {
         }
     }
 
+    // Dynamic Open Graph override for Meghu Pushp newspaper edition links (?page=newspaper&edition=...)
+    $isNewspaperShare = false;
+    $reqPage = strtolower(trim((string)($_GET['page'] ?? '')));
+    $reqEdition = trim((string)($_GET['edition'] ?? ''));
+    if ($reqPage === 'newspaper') {
+        $editions = null;
+        $npCacheFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'community_np_' . md5($host ?: __DIR__) . '.json';
+        if (!$forceRefresh && is_file($npCacheFile) && (time() - filemtime($npCacheFile) < 60)) {
+            $cachedNp = json_decode(@file_get_contents($npCacheFile), true);
+            if (is_array($cachedNp)) $editions = $cachedNp;
+        }
+
+        if ($editions === null) {
+            $npRaw = false;
+            $sc = is_array($cfg['storageConfig'] ?? null) ? $cfg['storageConfig'] : [];
+            $gdriveScript = trim((string)($sc['gdriveScriptUrl'] ?? ''));
+            $gdriveRoot = trim((string)($sc['gdriveFolderId'] ?? ''));
+            $npProvider = strtolower(trim((string)($sc['sections']['newspaper']['dataProvider'] ?? 'gdrive')));
+
+            if ($npProvider === 'gdrive' && $gdriveScript !== '' && function_exists('curl_init')) {
+                $ch = curl_init($gdriveScript);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
+                    'action' => 'dbRequest',
+                    'collection' => 'newspaper',
+                    'docId' => 'main',
+                    'method' => 'GET',
+                    'rootFolderId' => $gdriveRoot
+                ]));
+                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                $npRaw = curl_exec($ch);
+                curl_close($ch);
+            }
+
+            if (!$npRaw && $origin) {
+                $npApiUrl = $origin . '/api.php/newspaper/main';
+                if (function_exists('curl_init')) {
+                    $ch = curl_init($npApiUrl);
+                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+                    curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                    $npRaw = curl_exec($ch);
+                    curl_close($ch);
+                } else {
+                    $ctx = stream_context_create(['http' => ['timeout' => 2]]);
+                    $npRaw = @file_get_contents($npApiUrl, false, $ctx);
+                }
+            }
+
+            if ($npRaw) {
+                $npDoc = json_decode($npRaw, true);
+                $npStr = $npDoc['fields']['data']['stringValue'] ?? (is_string($npDoc['data'] ?? null) ? $npDoc['data'] : null);
+                $npParsed = is_string($npStr) ? json_decode($npStr, true) : $npDoc;
+                if (is_array($npParsed['editions'] ?? null)) {
+                    $editions = $npParsed['editions'];
+                    @file_put_contents($npCacheFile, json_encode($editions));
+                }
+            }
+        }
+
+        if (is_array($editions) && count($editions) > 0) {
+            $matchedEd = null;
+            foreach ($editions as $ed) {
+                if (($ed['status'] ?? 'published') === 'draft') continue;
+                if ($reqEdition !== '' && ($ed['id'] ?? '') === $reqEdition) {
+                    $matchedEd = $ed;
+                    break;
+                }
+                if ($matchedEd === null) $matchedEd = $ed;
+            }
+
+            if (is_array($matchedEd)) {
+                $edSub = trim((string)($matchedEd['subject'] ?? 'Meghu Pushp Edition'));
+                $edDate = trim((string)($matchedEd['date'] ?? ''));
+                $edIssue = trim((string)($matchedEd['editionNo'] ?? ''));
+                $edSummary = trim((string)($matchedEd['summary'] ?? ''));
+                $edThumb = trim((string)($matchedEd['thumbnailUrl'] ?? ''));
+
+                $cleanSummary = trim(preg_replace('/\*{1,2}/', '', $edSummary));
+                $ogTitle = 'Meghu Pushp — ' . $edSub . ($edDate !== '' ? ' (' . $edDate . ')' : '');
+                $title = $ogTitle;
+                $ogDesc = $cleanSummary !== ''
+                    ? $cleanSummary
+                    : ('Tap to read ' . $edSub . ($edIssue !== '' ? ' • ' . $edIssue : '') . ' online.');
+                $desc = $ogDesc;
+
+                if ($origin) {
+                    $canonical = $origin . '/?page=newspaper' . (!empty($matchedEd['id']) ? '&edition=' . rawurlencode($matchedEd['id']) : '');
+                }
+                if ($edThumb !== '' && preg_match('#^https?://#i', $edThumb)) {
+                    // Use direct high-res Googleusercontent CDN URL so WhatsApp renders a crisp full-width banner
+                    if (preg_match('#(?:id=|/d/)([a-zA-Z0-9_-]{15,})#', $edThumb, $gm) && stripos($edThumb, 'google') !== false) {
+                        $logoUrl = 'https://lh3.googleusercontent.com/d/' . $gm[1] . '=s1600';
+                    } else {
+                        $logoUrl = $edThumb;
+                    }
+                    $isNewspaperShare = true;
+                }
+            }
+        }
+    }
+
+    // Dynamic Open Graph override for Bandharan section links (?page=bandharan&section=...)
+    $reqSection = trim((string)($_GET['section'] ?? ''));
+    if ($reqPage === 'bandharan') {
+        $ogTitle = 'મુંબઈ મેઘવાળ – વણકર જ્ઞાતિ બંધારણ — Social Rule Book';
+        $title = $ogTitle;
+        $ogDesc = 'Read official community Bandharan rules, chapters, and social guidelines online.';
+        $desc = $ogDesc;
+        if ($origin) {
+            $canonical = $origin . '/?page=bandharan' . ($reqSection !== '' ? '&section=' . rawurlencode($reqSection) : '');
+        }
+    }
+
     if ($title !== '') {
         $html = preg_replace('#<title>.*?</title>#is', '<title>' . $esc($title) . '</title>', $html, 1);
     }
@@ -170,7 +291,14 @@ if (is_array($cfg)) {
     if ($logoUrl !== '') {
         $html = $replaceMeta($html, 'property', 'og:image', $logoUrl);
         $html = $replaceMeta($html, 'property', 'og:image:secure_url', $logoUrl);
-        $html = $replaceMeta($html, 'property', 'og:image:alt', ($orgName ?: 'Site') . ' Logo');
+        $html = $replaceMeta($html, 'property', 'og:image:alt', $isNewspaperShare ? $ogTitle : (($orgName ?: 'Site') . ' Logo'));
+        if ($isNewspaperShare) {
+            $html = $replaceMeta($html, 'property', 'og:type', 'article');
+            $html = $replaceMeta($html, 'property', 'og:image:type', 'image/jpeg');
+            $html = $replaceMeta($html, 'property', 'og:image:width', '1200');
+            $html = $replaceMeta($html, 'property', 'og:image:height', '630');
+            $html = $replaceMeta($html, 'name', 'twitter:card', 'summary_large_image');
+        }
         $html = $replaceMeta($html, 'name', 'thumbnail', $logoUrl);
         $html = $replaceMeta($html, 'name', 'msapplication-TileImage', $logoUrl);
         $html = $replaceMeta($html, 'name', 'twitter:image', $logoUrl);
