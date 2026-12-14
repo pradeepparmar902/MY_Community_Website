@@ -39719,11 +39719,21 @@ export const generateEventScopedStats = (reg, eventKeyOrObj, allRegs = [], vibha
       return false;
     }
 
-    // Exclude entries that are clearly workspace committee members or lack any student data
-    const hasStudentMarks = Boolean(r['Stream / Class'] || r['Stream'] || r['Course'] || r['% Obtained'] || r.percentage || r['Marks / Percentage'] || r['Standard'] || r.marksheet || r.studentName || r['Student Name'] || r['Candidate Name']);
-    if (!isEdu && (r.isInviteMode || r.targetTemplateId || r.Designation || r.designation || r['Designation / Role'])) {
-      if (!hasStudentMarks) return false;
-    }
+    // ALWAYS exclude special guests, Vibhag Pramukhs, directory contacts, and committee members from student lists
+    const hasStudentMarks = Boolean(r['Stream / Class'] || r['Stream'] || r['Final Stream1'] || r['Course'] || r['% Obtained'] || r.percentage || r['Marks / Percentage'] || r['Standard'] || r.marksheet || r.studentName || r['Student Name'] || r['Candidate Name']);
+    const isGuestOrCommittee = Boolean(
+      r.isGlobalGuest === true ||
+      r.isSpecialGuest === true ||
+      r.isInviteGuest === true ||
+      r.globalGuestId ||
+      r.formId === "global_guest_directory" ||
+      r.formId === "global_guest_directory_import" ||
+      txn.startsWith('GST-') ||
+      txn.startsWith('GUEST-') ||
+      txn.startsWith('VIP-') ||
+      ((r.isInviteMode || r.Designation || r.designation || r['Designation / Role']) && !hasStudentMarks)
+    );
+    if (isGuestOrCommittee) return false;
 
     // Must have a real valid name, not blank or literal Participant
     const sNameCheck = String(r['Full Name'] || r['Participant Name'] || r['Student Name'] || r['Candidate Name'] || r.name || r.Name || r['Submitted By'] || '').trim();
