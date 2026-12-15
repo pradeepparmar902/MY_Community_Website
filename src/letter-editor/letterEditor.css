@@ -5,48 +5,59 @@
   background: #f1f5f9;
   font-family: 'DM Sans', 'Noto Sans Gujarati', -apple-system, BlinkMacSystemFont, sans-serif;
   color: #1e293b;
+  max-width: 100%;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .le-topbar {
   background: linear-gradient(135deg, #0f2d3a 0%, #164e63 100%);
   color: #fff;
-  padding: 12px 20px;
+  padding: 12px 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .le-topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .le-topbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.35rem;
+  font-size: 1.25rem;
+  flex-shrink: 0;
 }
 
 .le-topbar-title {
   margin: 0;
-  font-size: 1.12rem;
+  font-size: 1.08rem;
   font-weight: 800;
   letter-spacing: -0.01em;
+  color: #ffffff !important;
+  line-height: 1.25;
 }
 
 .le-topbar-sub {
   margin: 2px 0 0;
-  font-size: 0.76rem;
-  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.85) !important;
+  word-break: break-word;
 }
 
 .le-topbar-actions {
@@ -54,6 +65,19 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.le-topbar-actions .px-view-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.le-topbar-actions .px-view-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .le-btn {
@@ -801,13 +825,15 @@
 
 @media (max-width: 1200px) {
   .le-workspace,
-  .le-workspace.no-library {
-    grid-template-columns: 1fr;
+  .le-workspace.no-library,
+  .le-workspace.no-preview {
+    grid-template-columns: minmax(0, 1fr);
     padding: 10px;
+    gap: 12px;
   }
   .le-library {
     position: static;
-    max-height: 300px;
+    max-height: 320px;
   }
   .le-preview-panel {
     position: static;
@@ -817,6 +843,51 @@
     padding: 8px;
   }
   .le-paper-sheet {
-    padding: 16px 14px;
+    padding: 14px 12px;
+    min-height: 520px;
+  }
+}
+
+@media (max-width: 640px) {
+  .le-topbar {
+    padding: 10px 12px;
+  }
+  .le-topbar-title {
+    font-size: 0.96rem;
+  }
+  .le-topbar-actions {
+    width: 100%;
+  }
+  .le-card {
+    padding: 12px;
+  }
+  .le-ribbon {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .le-ribbon-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+  .le-ribbon-group .le-btn {
+    justify-content: center;
+    padding: 8px 6px;
+    font-size: 0.76rem;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .le-form-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .le-preview-scroll {
+    padding: 8px;
+  }
+  .le-preview-head {
+    flex-wrap: wrap;
+    padding: 8px 10px;
   }
 }

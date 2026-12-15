@@ -137,7 +137,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const [showLibrary, setShowLibrary] = useState(true);
   const [showLivePreview, setShowLivePreview] = useState(true);
   const [previewMode, setPreviewMode] = useState("a4"); // 'a4' | 'whatsapp'
-  const [previewZoom, setPreviewZoom] = useState(0.5);
+  const [previewZoom, setPreviewZoom] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 520 ? 0.4 : 0.5
+  );
   const [showGuideLines, setShowGuideLines] = useState(true);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [libraryTab, setLibraryTab] = useState("letters"); // 'letters' | 'templates' | 'letterheads'
