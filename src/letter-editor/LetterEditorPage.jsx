@@ -653,10 +653,32 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
       setDraft((prev) => ({ ...prev, signatureUrl: url }));
       notify("ok", `Signature/Stamp imported: ${asset.name || "Media item"}`);
     } else if (mediaPickerTarget === "waHeader") {
-      setDraft((prev) => ({ ...prev, waHeaderUrl: url, includeTrackableLink: true }));
+      const now = new Date().toISOString();
+      const updatedDraft = {
+        ...draft,
+        waHeaderUrl: url,
+        includeTrackableLink: true,
+        updatedAt: now
+      };
+      setDraft(updatedDraft);
       setPreviewMode("whatsapp");
       setShowLivePreview(true);
-      notify("ok", `WhatsApp Header / Thumbnail set: ${asset.name || "Media item"}`);
+      // Auto-save immediately if this letter is already in the library so WhatsApp crawler sees the new header right away!
+      if (updatedDraft.id && auth?.idToken) {
+        const nextLetters = (store.letters || []).map((x) =>
+          x.id === updatedDraft.id ? updatedDraft : x
+        );
+        saveLetterEditorStore({ ...store, letters: nextLetters }, auth.idToken)
+          .then((savedStore) => {
+            setStore(savedStore);
+            notify("ok", `WhatsApp Header updated & saved: ${asset.name || "Media item"}`);
+          })
+          .catch(() => {
+            notify("ok", `WhatsApp Header set — click Save Final Letter to sync.`);
+          });
+      } else {
+        notify("ok", `WhatsApp Header set: ${asset.name || "Media item"} — click Save Final Letter.`);
+      }
     } else if (mediaPickerTarget === "inline") {
       const normalized = normalizeMediaImageUrl(url);
       insertSnippet(`<p><img src="${normalized}" alt="${asset.name || "Image"}" /></p><p><br></p>`);

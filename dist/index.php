@@ -268,7 +268,7 @@ if (is_array($cfg)) {
     if (($reqPage === 'notice' || $reqPage === 'notice_img') && $reqNoticeId !== '') {
         $ltrCacheFile = sys_get_temp_dir() . '/trust_letter_og_' . md5(__DIR__) . '.json';
         $letters = null;
-        if (file_exists($ltrCacheFile) && (time() - filemtime($ltrCacheFile) < 60) && !isset($_GET['refresh_seo'])) {
+        if (file_exists($ltrCacheFile) && (time() - filemtime($ltrCacheFile) < 60) && !isset($_GET['refresh_seo']) && !isset($_GET['v'])) {
             $letters = json_decode(@file_get_contents($ltrCacheFile), true);
         }
         if (!is_array($letters)) {
@@ -321,7 +321,8 @@ if (is_array($cfg)) {
         if (is_array($letters)) {
             foreach ($letters as $ltr) {
                 if (($ltr['id'] ?? '') === $reqNoticeId) {
-                    $lBanner = trim((string)($ltr['waHeaderUrl'] ?? $ltr['letterheadUrl'] ?? ''));
+                    $waHeader = trim((string)($ltr['waHeaderUrl'] ?? ''));
+                    $lBanner = $waHeader !== '' ? $waHeader : trim((string)($ltr['letterheadUrl'] ?? ''));
 
                     // If WhatsApp crawler requests ?page=notice_img&id=..., serve base64 image as real binary image!
                     if ($reqPage === 'notice_img') {

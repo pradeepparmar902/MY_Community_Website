@@ -426,7 +426,7 @@ export function buildWhatsAppFormattedText(letter) {
 
   // Append clickable trackable app link when enabled & letter is saved
   if (letter.includeTrackableLink && letter.id) {
-    const shareUrl = getNoticeShareUrl(letter.id);
+    const shareUrl = getNoticeShareUrl(letter.id, letter.updatedAt);
     const readPrompt =
       (letter.letterLang || "en") === "gu"
         ? "👇 સંપૂર્ણ માહિતી વાંચવા માટે ક્લિક કરો:"
@@ -438,9 +438,10 @@ export function buildWhatsAppFormattedText(letter) {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export function getNoticeShareUrl(letterId) {
+export function getNoticeShareUrl(letterId, updatedAt = "") {
   if (!letterId || typeof window === "undefined") return "";
-  return `${window.location.origin}/?page=notice&id=${encodeURIComponent(letterId)}`;
+  const v = updatedAt ? `&v=${Math.floor(new Date(updatedAt).getTime() / 1000) || ""}` : "";
+  return `${window.location.origin}/?page=notice&id=${encodeURIComponent(letterId)}${v}`;
 }
 
 // Track when a community member opens a shared WhatsApp notice/letter link
