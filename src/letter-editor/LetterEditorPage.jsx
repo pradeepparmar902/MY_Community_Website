@@ -7,7 +7,7 @@ import PortalTeamView from "../components/PortalTeamView";
 import PortalGalleryView from "../components/PortalGalleryView";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import { usePortalLinks } from "../components/usePortalLinks";
-import { normalizeMediaImageUrl } from "../components/portalLinksApi";
+import { fetchMainSiteConfig, normalizeMediaImageUrl } from "../components/portalLinksApi";
 import {
   buildWhatsAppFormattedText,
   canUserViewLetter,
@@ -123,6 +123,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const [store, setStore] = useState(DEFAULT_LETTER_STORE);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
 
   // Login form state (admin-only page)
@@ -272,6 +273,32 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const notify = (type, text) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleRefreshAll = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const [latestStore, latestMain] = await Promise.all([
+        loadLetterEditorStore(auth?.idToken || ""),
+        fetchMainSiteConfig(true)
+      ]);
+      if (latestStore) setStore(latestStore);
+      if (latestMain) {
+        setMainConfig(latestMain);
+        if (Array.isArray(latestMain?.access?.roles)) {
+          window.__MMP_ACCESS_ROLES__ = latestMain.access.roles;
+          try {
+            localStorage.setItem("trustAccessRoles", JSON.stringify(latestMain.access.roles));
+          } catch {}
+        }
+      }
+      notify("ok", "Refreshed latest letters & access permissions!");
+    } catch (err) {
+      notify("err", err?.message || "Failed to refresh.");
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleLoginSubmit = async (e) => {
@@ -1185,9 +1212,20 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
           )}
 
           {auth?.idToken && (
-            <button type="button" className="le-btn le-btn-ghost" onClick={handleLogout}>
-              Logout
-            </button>
+            <>
+              <button
+                type="button"
+                className="le-btn le-btn-ghost"
+                onClick={handleRefreshAll}
+                disabled={refreshing}
+                title="Refresh shared letters & access permissions"
+              >
+                {refreshing ? "⏳ Refreshing..." : "🔄 Refresh"}
+              </button>
+              <button type="button" className="le-btn le-btn-ghost" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
           )}
           {onBack && (
             <button type="button" className="le-btn le-btn-ghost" onClick={onBack}>
@@ -1789,17 +1827,29 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                         <strong style={{ fontSize: "0.88rem", color: "#0f2d3a" }}>
                           📚 My Letters ({visibleLetters.length})
                         </strong>
-                        <button
-                          type="button"
-                          className="le-btn le-btn-primary"
-                          style={{ padding: "5px 10px", fontSize: "0.74rem" }}
-                          onClick={() => {
-                            handleStartNewLetter();
-                            if (isMobileViewport()) setShowLibrary(false);
-                          }}
-                        >
-                          + New Letter
-                        </button>
+                        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className="le-mini-btn"
+                            style={{ padding: "5px 7px", fontSize: "0.74rem" }}
+                            onClick={handleRefreshAll}
+                            disabled={refreshing}
+                            title="Refresh shared letters"
+                          >
+                            {refreshing ? "⏳" : "🔄"}
+                          </button>
+                          <button
+                            type="button"
+                            className="le-btn le-btn-primary"
+                            style={{ padding: "5px 10px", fontSize: "0.74rem" }}
+                            onClick={() => {
+                              handleStartNewLetter();
+                              if (isMobileViewport()) setShowLibrary(false);
+                            }}
+                          >
+                            + New Letter
+                          </button>
+                        </div>
                       </div>
 
                       <div className="le-library-filters">
@@ -3797,14 +3847,26 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
           >
             <div className="le-modal-head">
               <h3>👥 Share Letter Access</h3>
-              <button
-                type="button"
-                className="le-btn le-btn-outline"
-                style={{ padding: "5px 12px", fontSize: "0.78rem" }}
-                onClick={() => setShareAccessLetterId("")}
-              >
-                ✕ Close
-              </button>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className="le-btn le-btn-outline"
+                  style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                  onClick={handleRefreshAll}
+                  disabled={refreshing}
+                  title="Refresh authorized user list"
+                >
+                  {refreshing ? "⏳" : "🔄 Refresh"}
+                </button>
+                <button
+                  type="button"
+                  className="le-btn le-btn-outline"
+                  style={{ padding: "5px 12px", fontSize: "0.78rem" }}
+                  onClick={() => setShareAccessLetterId("")}
+                >
+                  ✕ Close
+                </button>
+              </div>
             </div>
             <div className="le-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div
