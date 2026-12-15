@@ -134,7 +134,10 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [indentLevel, setIndentLevel] = useState(0);
   const [translating, setTranslating] = useState(false);
-  const [showLibrary, setShowLibrary] = useState(true);
+  const isMobileViewport = () => typeof window !== "undefined" && window.innerWidth < 768;
+  const [showLibrary, setShowLibrary] = useState(() => !isMobileViewport());
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(() => !isMobileViewport());
+  const [mobileMetaOpen, setMobileMetaOpen] = useState(() => !isMobileViewport());
   const [showLivePreview, setShowLivePreview] = useState(true);
   const [previewMode, setPreviewMode] = useState("a4"); // 'a4' | 'whatsapp'
   const [previewZoom, setPreviewZoom] = useState(() =>
@@ -1682,8 +1685,42 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
               <main className="le-editor-col">
                 {toast && <div className={`le-toast ${toast.type}`}>{toast.text}</div>}
 
-                {/* TOP ACTION RIBBON */}
+                {/* TOP ACTION RIBBON (Compact Expand/Collapse on Mobile, Full Ribbon on Desktop) */}
                 <div className="le-card">
+                  {/* Mobile-only compact 1-row quick bar */}
+                  <div className="le-mob-quickbar">
+                    <button
+                      type="button"
+                      className="le-btn le-btn-outline"
+                      onClick={() => setShowLibrary((p) => !p)}
+                    >
+                      {showLibrary ? "📚 Hide" : `📚 Library (${(store.letters || []).length})`}
+                    </button>
+                    <button
+                      type="button"
+                      className="le-btn le-btn-primary"
+                      onClick={handleSaveLetter}
+                      disabled={saving}
+                    >
+                      {saving ? "..." : "💾 Save"}
+                    </button>
+                    <button
+                      type="button"
+                      className="le-btn le-btn-whatsapp"
+                      onClick={handleOpenWhatsAppModal}
+                    >
+                      💬 Share
+                    </button>
+                    <button
+                      type="button"
+                      className="le-btn le-btn-outline"
+                      onClick={() => setMobileToolsOpen((p) => !p)}
+                    >
+                      {mobileToolsOpen ? "▲ Less" : "⚙️ Tools ▾"}
+                    </button>
+                  </div>
+
+                  {mobileToolsOpen && (
                   <div className="le-ribbon">
                     <div className="le-ribbon-group">
                       <button
@@ -1760,10 +1797,24 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       />
                     </div>
                   </div>
+                  )}
                 </div>
 
-                {/* DOCUMENT METADATA & PAGE LAYOUT SETTINGS */}
+                {/* DOCUMENT METADATA & PAGE LAYOUT SETTINGS (Collapsible on Mobile) */}
                 <div className="le-card">
+                  <button
+                    type="button"
+                    className="le-collapse-toggle"
+                    onClick={() => setMobileMetaOpen((p) => !p)}
+                  >
+                    <span>
+                      ⚙️ Document Settings:{" "}
+                      <strong>{draft.title || draft.subject || "Untitled"}</strong> •{" "}
+                      {draft.category} • {activeLetterLang === "gu" ? "ગુજરાતી" : "English"}
+                    </span>
+                    <span>{mobileMetaOpen ? "▲ Collapse" : "▼ Expand"}</span>
+                  </button>
+                  {mobileMetaOpen && (
                   <div className="le-form-grid">
                     <div className="le-field">
                       <label>Document Title (Library Name)</label>
@@ -1867,6 +1918,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       </select>
                     </div>
                   </div>
+                  )}
                 </div>
 
                 {/* A4 LETTER PAPER CANVAS WITH FULL MS WORD TOOLBAR */}
