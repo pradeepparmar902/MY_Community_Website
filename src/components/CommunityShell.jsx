@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { getEnabledPortalModules, navigateToPortal } from '../config/portalModules'
+import { canSeeLetterEditorMenu } from '../letter-editor/letterEditorApi'
 import './CommunityShell.css'
 
 const isDirectReaderDeepLink = () => {
   if (typeof window === 'undefined') return false
   const sp = new URLSearchParams(window.location.search)
-  if (sp.get('edition') || sp.get('section')) return true
+  if (sp.get('edition') || sp.get('section') || (sp.get('page') || '').toLowerCase() === 'notice') return true
   const hash = window.location.hash || ''
   return hash.includes('edition=') || hash.includes('section=')
 }
@@ -16,8 +17,23 @@ export default function CommunityShell({
   onToggleLang,
   children
 }) {
+  const [canViewAdminPortals, setCanViewAdminPortals] = useState(() => canSeeLetterEditorMenu())
+
+  useEffect(() => {
+    const syncAuth = () => setCanViewAdminPortals(canSeeLetterEditorMenu())
+    syncAuth()
+    window.addEventListener('storage', syncAuth)
+    window.addEventListener('focus', syncAuth)
+    return () => {
+      window.removeEventListener('storage', syncAuth)
+      window.removeEventListener('focus', syncAuth)
+    }
+  }, [activePortalId])
+
   const modules = getEnabledPortalModules()
-  const portalModules = modules.filter((m) => m.group === 'portals')
+  const portalModules = modules.filter(
+    (m) => m.group === 'portals' && (!m.adminOnly || canViewAdminPortals)
+  )
   const mainModules = modules.filter((m) => m.group === 'main')
 
   // If no extra community portals are enabled on this host, render content directly without a sidebar

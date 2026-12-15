@@ -4,6 +4,8 @@ import MatrimonyPage from './matrimony/MatrimonyPage'
 import NewspaperPage from './newspaper/NewspaperPage'
 import BandharanPage from './bandharan/BandharanPage'
 import ElectionCardPage from './election-card/ElectionCardPage'
+import LetterEditorPage from './letter-editor/LetterEditorPage'
+import PublicNoticePage from './letter-editor/PublicNoticePage'
 import CommunityShell from './components/CommunityShell'
 import { navigateToPortal, resolveActivePortalId } from './config/portalModules'
 
@@ -38,7 +40,16 @@ function App() {
     navigateToPortal('home')
   }
 
+  const isPublicNoticeRoute = () => {
+    if (typeof window === 'undefined') return false
+    const sp = new URLSearchParams(window.location.search)
+    return (sp.get('page') || '').toLowerCase() === 'notice'
+  }
+
   const renderActivePage = () => {
+    if (isPublicNoticeRoute()) {
+      return <PublicNoticePage lang={lang} onBack={handleBackToMain} />
+    }
     switch (activePortalId) {
       case 'matrimony':
         return <MatrimonyPage onBack={handleBackToMain} />
@@ -48,6 +59,8 @@ function App() {
         return <BandharanPage lang={lang} onBack={handleBackToMain} />
       case 'election-card':
         return <ElectionCardPage lang={lang} onBack={handleBackToMain} />
+      case 'letter-editor':
+        return <LetterEditorPage lang={lang} onBack={handleBackToMain} />
       case 'home':
       default:
         return <CharitableTrust />

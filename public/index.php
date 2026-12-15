@@ -262,6 +262,87 @@ if (is_array($cfg)) {
         }
     }
 
+    // Dynamic Open Graph override for shared WhatsApp Notices & Official Letters (?page=notice&id=...)
+    $reqNoticeId = trim((string)($_GET['id'] ?? ''));
+    if ($reqPage === 'notice' && $reqNoticeId !== '') {
+        $ltrCacheFile = sys_get_temp_dir() . '/trust_letter_og_' . md5(__DIR__) . '.json';
+        $letters = null;
+        if (file_exists($ltrCacheFile) && (time() - filemtime($ltrCacheFile) < 60) && !isset($_GET['refresh_seo'])) {
+            $letters = json_decode(@file_get_contents($ltrCacheFile), true);
+        }
+        if (!is_array($letters)) {
+            $ltrRaw = null;
+            $gdUrl = trim((string)($cfg['storageConfig']['gdriveScriptUrl'] ?? ''));
+            $gdFolder = trim((string)($cfg['storageConfig']['gdriveFolderId'] ?? ''));
+            if ($gdUrl !== '' && function_exists('curl_init')) {
+                $payload = json_encode([
+                    'action' => 'db_get',
+                    'collection' => 'letter_editor',
+                    'docId' => 'main',
+                    'rootFolderId' => $gdFolder
+                ]);
+                $ch = curl_init($gdUrl);
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+                curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                $ltrRaw = curl_exec($ch);
+                curl_close($ch);
+            }
+            if (!$ltrRaw && $origin) {
+                $ltrApiUrl = $origin . '/api.php/letter_editor/main?t=' . time();
+                if (function_exists('curl_init')) {
+                    $ch = curl_init($ltrApiUrl);
+                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+                    curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                    $ltrRaw = curl_exec($ch);
+                    curl_close($ch);
+                }
+            }
+            if ($ltrRaw) {
+                $ltrDoc = json_decode($ltrRaw, true);
+                $ltrStr = $ltrDoc['fields']['data']['stringValue'] ?? (is_string($ltrDoc['data'] ?? null) ? $ltrDoc['data'] : null);
+                $ltrParsed = is_string($ltrStr) ? json_decode($ltrStr, true) : $ltrDoc;
+                if (is_array($ltrParsed['letters'] ?? null)) {
+                    $letters = $ltrParsed['letters'];
+                    @file_put_contents($ltrCacheFile, json_encode($letters));
+                }
+            }
+        }
+        if (is_array($letters)) {
+            foreach ($letters as $ltr) {
+                if (($ltr['id'] ?? '') === $reqNoticeId) {
+                    $lSub = trim((string)($ltr['subject'] ?? $ltr['title'] ?? 'Community Notice'));
+                    $lBodyPlain = trim(preg_replace('/\s+/', ' ', strip_tags((string)($ltr['bodyHtml'] ?? ''))));
+                    $lBanner = trim((string)($ltr['waHeaderUrl'] ?? $ltr['letterheadUrl'] ?? ''));
+                    $ogTitle = $lSub;
+                    $title = $ogTitle;
+                    $ogDesc = $lBodyPlain !== '' ? mb_substr($lBodyPlain, 0, 220, 'UTF-8') : 'Tap to read official community notice.';
+                    $desc = $ogDesc;
+                    if ($origin) {
+                        $canonical = $origin . '/?page=notice&id=' . rawurlencode($reqNoticeId);
+                    }
+                    if ($lBanner !== '' && preg_match('#^https?://#i', $lBanner)) {
+                        if (preg_match('#(?:id=|/d/)([a-zA-Z0-9_-]{15,})#', $lBanner, $gm) && stripos($lBanner, 'google') !== false) {
+                            $logoUrl = 'https://lh3.googleusercontent.com/d/' . $gm[1] . '=s1600';
+                        } else {
+                            $logoUrl = $lBanner;
+                        }
+                        $isNewspaperShare = true;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     if ($title !== '') {
         $html = preg_replace('#<title>.*?</title>#is', '<title>' . $esc($title) . '</title>', $html, 1);
     }

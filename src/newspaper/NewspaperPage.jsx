@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./newspaper.css";
 import NewsDeskPanel from "./NewsDeskPanel";
 import ReaderAnalyticsPanel from "./ReaderAnalyticsPanel";
+import PortalTeamView from "../components/PortalTeamView";
+import PortalGalleryView from "../components/PortalGalleryView";
+import PortalLinkSettings from "../components/PortalLinkSettings";
+import { usePortalLinks } from "../components/usePortalLinks";
 import {
   canPublishFinalEdition,
   DEFAULT_NEWSPAPER_DATA,
@@ -58,6 +62,13 @@ export default function NewspaperPage({ lang = "en", onBack }) {
   const [store, setStore] = useState(DEFAULT_NEWSPAPER_DATA);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState("reader"); // 'reader' | 'admin'
+  const {
+    mainConfig,
+    setMainConfig,
+    linkConfig,
+    portalView,
+    setPortalView
+  } = usePortalLinks("newspaper");
   const [selectedEditionId, setSelectedEditionId] = useState("");
   const [loadedPdfUrl, setLoadedPdfUrl] = useState("");
   const [pdfSwitching, setPdfSwitching] = useState(false);
@@ -707,9 +718,9 @@ export default function NewspaperPage({ lang = "en", onBack }) {
   const getEditionTitle = (ed) => (lang === "gu" && ed?.subjectGu ? ed.subjectGu : ed?.subject || "");
 
   return (
-    <div className={`mp-page${viewMode === "reader" ? " is-reader-mode" : ""}`}>
+    <div className={`mp-page${viewMode === "reader" && portalView === "main" ? " is-reader-mode" : ""}`}>
       {/* Slim Native-Style Mobile Reader Header (Row 1: Edition Dropdown + Share/Download/Menu | Row 2: Prev / Next Edition) */}
-      {viewMode === "reader" && (
+      {viewMode === "reader" && portalView === "main" && (
         <div className="mp-mobile-slimbar">
           <div className="mp-slim-row1">
             {/* Clickable Edition Name -> opens full scrollable Editions dropdown */}
@@ -927,6 +938,28 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                   </button>
                 </>
               )}
+              {linkConfig.showTeam && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPortalView("team");
+                  }}
+                >
+                  👥 {lang === "en" ? "Our Team" : "અમારી ટીમ"}
+                </button>
+              )}
+              {linkConfig.showGallery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPortalView("gallery");
+                  }}
+                >
+                  🖼️ {lang === "en" ? "Photo Gallery" : "ફોટો ગેલેરી"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -980,7 +1013,37 @@ export default function NewspaperPage({ lang = "en", onBack }) {
         </div>
 
         <div className="mp-topbar-actions">
-          {viewMode === "reader" && (
+          {viewMode === "reader" && (linkConfig.showTeam || linkConfig.showGallery) && (
+            <div className="px-view-tabs" role="tablist" aria-label="Meghu Pushp Sections">
+              <button
+                type="button"
+                className={`px-view-tab${portalView === "main" ? " is-active" : ""}`}
+                onClick={() => setPortalView("main")}
+              >
+                📰 {lang === "en" ? "Editions" : "અંકો"}
+              </button>
+              {linkConfig.showTeam && (
+                <button
+                  type="button"
+                  className={`px-view-tab${portalView === "team" ? " is-active" : ""}`}
+                  onClick={() => setPortalView("team")}
+                >
+                  👥 {lang === "en" ? "Our Team" : "અમારી ટીમ"}
+                </button>
+              )}
+              {linkConfig.showGallery && (
+                <button
+                  type="button"
+                  className={`px-view-tab${portalView === "gallery" ? " is-active" : ""}`}
+                  onClick={() => setPortalView("gallery")}
+                >
+                  🖼️ {lang === "en" ? "Gallery" : "ગેલેરી"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {viewMode === "reader" && portalView === "main" && (
             <button
               type="button"
               className="mp-btn mp-btn-ghost"
@@ -1025,8 +1088,30 @@ export default function NewspaperPage({ lang = "en", onBack }) {
         </div>
       </header>
 
+      {/* LINKED OUR TEAM VIEW */}
+      {viewMode === "reader" && portalView === "team" && (
+        <PortalTeamView
+          mainConfig={mainConfig}
+          committeeName={linkConfig.teamCommittee}
+          title={linkConfig.teamTitle}
+          lang={lang}
+          portalLabel={lang === "en" ? "Meghu Pushp" : "મેઘુ પુષ્પ"}
+        />
+      )}
+
+      {/* LINKED PHOTO & VIDEO GALLERY VIEW */}
+      {viewMode === "reader" && portalView === "gallery" && (
+        <PortalGalleryView
+          mainConfig={mainConfig}
+          galleryTags={linkConfig.galleryTags}
+          title={linkConfig.galleryTitle}
+          lang={lang}
+          portalLabel={lang === "en" ? "Meghu Pushp" : "મેઘુ પુષ્પ"}
+        />
+      )}
+
       {/* READER VIEW: Left Edition-Wise Submenu + Right PDF Content Area */}
-      {viewMode === "reader" && (
+      {viewMode === "reader" && portalView === "main" && (
         <div className={`mp-reader-shell${editionsPanelOpen ? "" : " is-editions-collapsed"}`}>
           {/* Left Submenu: Edition-wise List (collapsible for distraction-free reading) */}
           {editionsPanelOpen && (
@@ -1368,7 +1453,25 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                 👥 Editorial Team Access ({(store.editorialTeam || []).length})
               </button>
             )}
+            <button
+              type="button"
+              className={`mp-subtab${adminTab === "links" ? " is-active" : ""}`}
+              onClick={() => setAdminTab("links")}
+            >
+              🔗 Link Our Team &amp; Gallery
+            </button>
           </div>
+
+          {/* TAB: LINK OUR TEAM & PHOTO GALLERY */}
+          {adminTab === "links" && (
+            <PortalLinkSettings
+              portalId="newspaper"
+              portalLabel="Meghu Pushp"
+              mainConfig={mainConfig}
+              idToken={adminAuth?.idToken}
+              onSaved={(updatedMain) => setMainConfig(updatedMain)}
+            />
+          )}
 
           {/* TAB 1: NEWS DESK (Admin, Editor & Assistant Editor) */}
           {adminTab === "newsdesk" && (

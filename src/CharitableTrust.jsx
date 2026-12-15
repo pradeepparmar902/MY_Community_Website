@@ -710,6 +710,15 @@ export const DEFAULT_STORAGE_ROUTING = {
       mediaProvider: "gdrive",
       folderName: "Bandharan_Rulebook",
       supportsDataToggle: true
+    },
+    letter_editor: {
+      label: "Letter & WhatsApp Editor (Admin)",
+      desc: "Admin-only official letters, WhatsApp drafts, library & delegated access list",
+      icon: "✉️",
+      dataProvider: "gdrive",
+      mediaProvider: "gdrive",
+      folderName: "Letter_Editor",
+      supportsDataToggle: true
     }
   }
 };
@@ -1287,6 +1296,7 @@ export const getCollectionSectionKey = (collection) => {
   if (c === "matrimony") return "matrimony";
   if (c === "newspaper" || c === "newspaper_views") return "newspaper";
   if (c === "bandharan" || c === "bandharan_views") return "bandharan";
+  if (c === "letter_editor" || c === "letter_views") return "letter_editor";
   return "registrations";
 };
 
@@ -1464,6 +1474,87 @@ export const fbSaveBandharanStore = async (payloadData, idToken = "", forceProvi
     forceProvider
   );
   return res.ok;
+};
+
+export const fbFetchLetterEditorStore = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`letter_editor/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && Array.isArray(doc.letters)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveLetterEditorStore = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "letter_editor/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbAppendLetterView = async (viewRecord, forceProvider = null) => {
+  try {
+    const res = await storageDbFetch(
+      "letter_views",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: {
+            data: { stringValue: JSON.stringify(viewRecord) },
+            openedAt: { timestampValue: viewRecord?.openedAt || new Date().toISOString() }
+          }
+        })
+      },
+      forceProvider
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+};
+
+export const fbFetchLetterViews = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`letter_views?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const docs = Array.isArray(data?.documents) ? data.documents : (Array.isArray(data) ? data : []);
+    return docs
+      .map((d) => {
+        try {
+          const raw = d?.fields?.data?.stringValue || (typeof d?.data === "string" ? d.data : null);
+          if (raw) return JSON.parse(raw);
+          if (d && d.letterId) return d;
+        } catch {}
+        return null;
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 };
 
 export const fbFetchBandharanViews = async (idToken = "", forceProvider = null) => {
@@ -6322,7 +6413,7 @@ function Achievements({ C, lang }) {
 
 // ── GALLERY ───────────────────────────────────────────────────────────────────
 // ── PUBLIC TEAM ───────────────────────────────────────────────────────────────
-function Team({ C, lang }) {
+export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLabel = "" }) {
   const [activeMember, setActiveMember] = useState(null);
   const [fullScreenMode, setFullScreenMode] = useState(null);
   
@@ -6333,19 +6424,24 @@ function Team({ C, lang }) {
     "Executive Committee"
   ];
   const storedCommittees = C.committees || defaultCommittees;
-  const initialDefault = (C.defaultCommittee && storedCommittees.includes(C.defaultCommittee))
-    ? C.defaultCommittee
-    : (storedCommittees[0] || "Central Working Committee (CWC)");
+  const initialDefault = forcedCommittee
+    ? forcedCommittee
+    : ((C.defaultCommittee && storedCommittees.includes(C.defaultCommittee))
+        ? C.defaultCommittee
+        : (storedCommittees[0] || "Central Working Committee (CWC)"));
 
   const [activeCommittee, setActiveCommittee] = useState(initialDefault);
   const [searchTerm, setSearchTerm] = useState("");
-  const [searchScope, setSearchScope] = useState("all"); // "all" | "current"
+  const [searchScope, setSearchScope] = useState(forcedCommittee ? "current" : "all"); // "all" | "current"
 
   useEffect(() => {
-    if (C.defaultCommittee && storedCommittees.includes(C.defaultCommittee)) {
+    if (forcedCommittee) {
+      setActiveCommittee(forcedCommittee);
+      setSearchScope("current");
+    } else if (C.defaultCommittee && storedCommittees.includes(C.defaultCommittee)) {
       setActiveCommittee(C.defaultCommittee);
     }
-  }, [C.defaultCommittee]);
+  }, [forcedCommittee, C.defaultCommittee]);
 
   const items = C.teamItems || [];
   const layout = C.teamLayout || "plain";
@@ -6379,6 +6475,16 @@ function Team({ C, lang }) {
     ? items
     : items.filter(i => (i.committee || primaryCommittee) === activeCommittee);
 
+  const filteredIdSet = new Set(filteredItems.map(i => i.id).filter(Boolean));
+  const isHierarchyRoot = (i) => {
+    if (!i || i.isSeparator) return false;
+    if (i.parentId === "plain" || typeof i.parentId === "undefined") return false;
+    if (i.parentId === null || i.parentId === "") return true;
+    // If parent lives in another committee or was deleted, treat as root of this committee so it still displays!
+    return !filteredIdSet.has(i.parentId);
+  };
+  const hierarchyRoots = filteredItems.filter(isHierarchyRoot);
+
   const searchPool = searchScope === "current" ? filteredItems.filter(i => !i.isSeparator) : items.filter(i => !i.isSeparator);
   const matchingMembers = searchPool.filter(isSearchMatch);
   
@@ -6393,16 +6499,19 @@ function Team({ C, lang }) {
 
   const navModal = (dir) => {
     if (!activeMember) return;
-    const idx = sortedPlainItems.findIndex(i => i.id === activeMember.id);
+    const pool = sortedPlainItems.length > 0 ? sortedPlainItems : filteredItems.filter(i => !i.isSeparator);
+    const idx = pool.findIndex(i => i.id === activeMember.id);
     if (idx === -1) return;
     let n = idx + dir;
-    if(n < 0) n = sortedPlainItems.length - 1;
-    if(n >= sortedPlainItems.length) n = 0;
-    setActiveMember(sortedPlainItems[n]);
+    if(n < 0) n = pool.length - 1;
+    if(n >= pool.length) n = 0;
+    setActiveMember(pool[n]);
   };
 
-  const renderHierarchy = (parentId = null) => {
-    let children = filteredItems.filter(i => i.parentId === parentId);
+  const renderHierarchy = (parentId = null, visited = new Set()) => {
+    let children = parentId === null
+      ? hierarchyRoots.filter(i => !visited.has(i.id))
+      : filteredItems.filter(i => !i.isSeparator && i.parentId === parentId && !visited.has(i.id));
     children.sort((a,b) => {
       const orderA = typeof a.order === 'number' ? a.order : (parseInt(a.order, 10) || 0);
       const orderB = typeof b.order === 'number' ? b.order : (parseInt(b.order, 10) || 0);
@@ -6411,6 +6520,9 @@ function Team({ C, lang }) {
     });
     
     if(children.length === 0) return null;
+
+    const nextVisited = new Set(visited);
+    children.forEach(c => { if (c.id) nextVisited.add(c.id); });
 
     const chunkArrayWithPattern = (arr, defaultSize, patternStr) => {
       if (!patternStr || !patternStr.trim()) {
@@ -6565,7 +6677,7 @@ function Team({ C, lang }) {
 
                     {/* Recursively render children under this node */}
                     <div style={{marginTop: mob?12:20, display:"flex", justifyContent:"center", width:"100%"}}>
-                      {renderHierarchy(node.id)}
+                      {renderHierarchy(node.id, nextVisited)}
                     </div>
                   </div>
                 ))}
@@ -6657,7 +6769,7 @@ function Team({ C, lang }) {
 
             {/* Recursively render children */}
             <div style={{marginTop: mob?12:20, display:"flex", justifyContent:"center", width:"100%"}}>
-              {renderHierarchy(node.id)}
+              {renderHierarchy(node.id, nextVisited)}
             </div>
           </div>
         ))}
@@ -6712,15 +6824,20 @@ function Team({ C, lang }) {
 
   return (
     <section id="team" style={{padding:mob?"16px 16px":"20px 32px",background:"#F9FBFD",position:"relative",overflow:"hidden"}}>
-      <div style={{maxWidth:1200,margin:"0 auto",position:"relative",zIndex:2}}>
+      <div style={{maxWidth:forcedCommittee?1280:1200,margin:"0 auto",position:"relative",zIndex:2}}>
         <div style={{textAlign:"center",marginBottom:mob?16:20}}>
-          <span style={{color:"var(--sf)",fontWeight:600,fontSize:".8rem",letterSpacing:2,textTransform:"uppercase"}}>Leadership</span>
-          <h2 style={{fontFamily:"'Playfair Display',serif",fontSize:mob?"1.8rem":"2.4rem",color:"var(--dt)",marginTop:8,fontWeight:700}}>Our Team</h2>
+          <span style={{color:"var(--sf)",fontWeight:600,fontSize:".8rem",letterSpacing:2,textTransform:"uppercase"}}>
+            {portalLabel ? `${portalLabel} • Leadership` : "Leadership"}
+          </span>
+          <h2 style={{fontFamily:"'Playfair Display',serif",fontSize:mob?"1.8rem":"2.4rem",color:"var(--dt)",marginTop:8,fontWeight:700}}>
+            {customTitle || (forcedCommittee ? forcedCommittee : "Our Team")}
+          </h2>
         </div>
 
         {/* Main Content Layout: Left Sidebar + Right Hierarchy/Members Panel */}
         <div style={{display: mob ? "block" : "flex", gap: 28, alignItems: "flex-start", marginTop: 24}}>
-          {/* Left Side Panel (Committees / Workspaces) */}
+          {/* Left Side Panel (Committees / Workspaces) — hidden when locked to a single portal committee */}
+          {!forcedCommittee && (
           <div style={{
             width: mob ? "100%" : 320, flexShrink: 0, background: "white",
             borderRadius: 24, padding: mob ? 16 : 20, border: "1px solid var(--bd)",
@@ -6817,6 +6934,7 @@ function Team({ C, lang }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Right Panel (Hierarchy Area - Clean Single Container) */}
           <div style={{flex: 1, minWidth: 0, width: "100%"}}>
@@ -6829,7 +6947,8 @@ function Team({ C, lang }) {
                 boxShadow: searchTerm ? "0 8px 24px rgba(232,101,10,0.15)" : "0 2px 10px rgba(0,0,0,0.03)",
                 flexWrap: mob ? "wrap" : "nowrap"
               }}>
-                {/* Search Scope Toggle */}
+                {/* Search Scope Toggle (only shown on main multi-committee view) */}
+                {!forcedCommittee && (
                 <select
                   value={searchScope}
                   onChange={(e) => setSearchScope(e.target.value)}
@@ -6843,6 +6962,7 @@ function Team({ C, lang }) {
                   <option value="all">🌐 All Workspaces</option>
                   <option value="current">🏛️ Current Workspace</option>
                 </select>
+                )}
 
                 <div style={{display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 160}}>
                   <span style={{fontSize: "1.1rem"}}>🔍</span>
@@ -6972,7 +7092,7 @@ function Team({ C, lang }) {
                   );
                 })()}
 
-                {filteredItems.filter(i => i.parentId === null).length > 0 ? (
+                {hierarchyRoots.length > 0 ? (
                   <div style={{width: "100%", margin:"0 auto", paddingTop: 10, paddingBottom: 10}}>
                     {renderHierarchy(null)}
                   </div>
@@ -10768,6 +10888,7 @@ const ANAV = [
   {id:"profile",icon:"👤",label:"My Profile"},
   {id:"meritlist",label:"Reports & Lists",icon:"📊"},
   {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"},
+  {id:"letter_editor",label:"Letter & WhatsApp Editor",icon:"✉️"},
   ...(isMatrimonyEnabled() ? [{id:"matrimony",label:"Matrimony Admin",icon:"💍"}] : [])
 ];
 
@@ -13450,7 +13571,7 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
 
   let hasAccess = [];
   if (auth?.email) {
-    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "certificates", "matrimony"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
+    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "letter_editor", "certificates", "matrimony"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
   }
 
   const visibleNav = ANAV.filter(item => hasAccess.includes(item.id));
@@ -13674,6 +13795,25 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
           )}
           {tab==="team"      && hasAccess.includes("team") && <AdminTeam mob={mob} C={C} setC={setC} auth={auth}/>}
           {tab==="medialibrary" && hasAccess.includes("medialibrary") && <AdminMediaLibrary mob={mob} C={C} setC={setC} auth={auth}/>}
+          {tab==="letter_editor" && hasAccess.includes("letter_editor") && (
+            <div style={{background:"white",borderRadius:16,padding:28,border:"1px solid var(--bd)",maxWidth:680,margin:"20px auto",textAlign:"center",boxShadow:"0 8px 24px rgba(0,0,0,0.05)"}}>
+              <div style={{fontSize:"2.6rem",marginBottom:8}}>✉️</div>
+              <h2 style={{margin:"0 0 8px",color:"var(--dt)"}}>Letter &amp; WhatsApp Editor (Admin Only)</h2>
+              <p style={{color:"var(--mu)",fontSize:".9rem",marginBottom:20}}>
+                Draft official letters with letterhead from Media Library, MS Word-style formatting, borders, numbered sections, A4 PDF generation, and formatted WhatsApp sharing.
+              </p>
+              <button
+                type="button"
+                className="btn bp"
+                onClick={() => {
+                  window.location.hash = "#/letter-editor";
+                  window.dispatchEvent(new HashChangeEvent("hashchange"));
+                }}
+              >
+                ✉️ Open Letter &amp; WhatsApp Editor →
+              </button>
+            </div>
+          )}
           {tab==="gallery"   && hasAccess.includes("gallery") && <AdminGallery mob={mob} C={C} setC={setC} auth={auth}/>}
           {tab==="achievements" && hasAccess.includes("achievements") && <AdminAchievements mob={mob} C={C} setC={setC} auth={auth}/>}
           {tab==="storagerouting" && hasAccess.includes("storagerouting") && <AdminStorageRouting mob={mob} C={C} setC={setC} auth={auth}/>}

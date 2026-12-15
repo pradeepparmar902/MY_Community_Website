@@ -5,6 +5,10 @@ import MultiSelectFilter from "./MultiSelectFilter";
 import MasterDataAndFormBuilder from "./MasterDataAndFormBuilder";
 import ColumnHeaderFilter, { ActiveTableFiltersBar, useTableFilterSort } from "./ColumnHeaderFilter";
 import { UserLoginModal } from "../CharitableTrust";
+import PortalTeamView from "../components/PortalTeamView";
+import PortalGalleryView from "../components/PortalGalleryView";
+import PortalLinkSettings from "../components/PortalLinkSettings";
+import { usePortalLinks } from "../components/usePortalLinks";
 import {
   DEFAULT_MASTER_DATA,
   DEFAULT_MATRIMONY_DATA,
@@ -383,6 +387,19 @@ export default function MatrimonyPage({ onBack }) {
   const [store, setStore] = useState(DEFAULT_MATRIMONY_DATA);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  // Reusable Our Team & Photo Gallery linkage
+  const {
+    mainConfig,
+    setMainConfig,
+    linkConfig: matrimonyLinks,
+    portalView: matrimonyInitialView
+  } = usePortalLinks("matrimony");
+
+  useEffect(() => {
+    if (matrimonyInitialView === "team" && matrimonyLinks.showTeam) setActiveTab("portalTeam");
+    else if (matrimonyInitialView === "gallery" && matrimonyLinks.showGallery) setActiveTab("portalGallery");
+  }, [matrimonyInitialView, matrimonyLinks.showTeam, matrimonyLinks.showGallery]);
 
   // Admin auth + Main Portal Access Control roles
   const [adminAuth, setAdminAuth] = useState(() => getStoredAdminAuth());
@@ -4493,6 +4510,12 @@ export default function MatrimonyPage({ onBack }) {
             dashboard: { id: "dashboard", icon: "📊", label: t.tabDashboard, badge: 0, adminOnly: false },
             register: { id: "register", icon: "📝", label: t.tabRegister, badge: 0, adminOnly: false },
             surnameTable: { id: "surnameTable", icon: "📋", label: t.tabSurnameTable, badge: 0, adminOnly: false },
+            ...(matrimonyLinks.showTeam
+              ? { portalTeam: { id: "portalTeam", icon: "👥", label: lang === "gu" ? "અમારી ટીમ" : "Our Team", badge: 0, adminOnly: false } }
+              : {}),
+            ...(matrimonyLinks.showGallery
+              ? { portalGallery: { id: "portalGallery", icon: "🖼️", label: lang === "gu" ? "ફોટો ગેલેરી" : "Gallery", badge: 0, adminOnly: false } }
+              : {}),
             adminProfiles: { id: "adminProfiles", icon: "🛡️", label: t.tabAdminProfiles, badge: kpis.pending || 0, adminOnly: true },
             adminMatcher: { id: "adminMatcher", icon: "💘", label: t.tabAdminMatcher, badge: 0, adminOnly: true },
             adminClosed: { id: "adminClosed", icon: "🔒", label: lang === "gu" ? "બંધ / સગાઈ" : "Closed / Engaged", badge: kpis.totalClosed || 0, adminOnly: true },
@@ -4501,12 +4524,17 @@ export default function MatrimonyPage({ onBack }) {
             adminReports: { id: "adminReports", icon: "⚙️", label: t.tabAdminReports, badge: 0, adminOnly: true }
           };
 
+          const extraPortalIds = [
+            ...(matrimonyLinks.showTeam ? ["portalTeam"] : []),
+            ...(matrimonyLinks.showGallery ? ["portalGallery"] : [])
+          ];
           const savedOrder = Array.isArray(store?.settings?.menuOrder) && store.settings.menuOrder.length > 0
             ? store.settings.menuOrder
             : DEFAULT_MENU_ORDER;
           const resolvedOrder = [
             ...savedOrder.filter((id) => Boolean(allNavMap[id])),
-            ...DEFAULT_MENU_ORDER.filter((id) => !savedOrder.includes(id))
+            ...DEFAULT_MENU_ORDER.filter((id) => !savedOrder.includes(id)),
+            ...extraPortalIds.filter((id) => !savedOrder.includes(id))
           ];
 
           const navTabs = resolvedOrder
@@ -7811,9 +7839,39 @@ export default function MatrimonyPage({ onBack }) {
               </div>
             )}
 
+            {/* ── LINKED OUR TEAM VIEW ── */}
+            {activeTab === "portalTeam" && (
+              <PortalTeamView
+                mainConfig={mainConfig}
+                committeeName={matrimonyLinks.teamCommittee}
+                title={matrimonyLinks.teamTitle}
+                lang={lang}
+                portalLabel={lang === "gu" ? "લગ્ન પરિચય" : "Matrimony"}
+              />
+            )}
+
+            {/* ── LINKED PHOTO & VIDEO GALLERY VIEW ── */}
+            {activeTab === "portalGallery" && (
+              <PortalGalleryView
+                mainConfig={mainConfig}
+                galleryTags={matrimonyLinks.galleryTags}
+                title={matrimonyLinks.galleryTitle}
+                lang={lang}
+                portalLabel={lang === "gu" ? "લગ્ન પરિચય" : "Matrimony"}
+              />
+            )}
+
             {/* ── TAB 6: ADMIN REPORTS & FREE/PAID FEE TOGGLE SETTINGS ── */}
             {isAdmin && activeTab === "adminReports" && (
               <>
+                <PortalLinkSettings
+                  portalId="matrimony"
+                  portalLabel="Matrimony"
+                  mainConfig={mainConfig}
+                  idToken={adminAuth?.idToken}
+                  onSaved={(updatedMain) => setMainConfig(updatedMain)}
+                />
+
                 {/* Active Storage Routing Info Card */}
                 {(() => {
                   const st = getMatrimonyStorageInfo();

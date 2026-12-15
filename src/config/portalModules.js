@@ -75,6 +75,22 @@ export const PORTAL_MODULES = [
     envDisableKey: 'VITE_DISABLE_ELECTION_CARD',
     badgeEn: 'New',
     badgeGu: 'નવું'
+  },
+  {
+    id: 'letter-editor',
+    group: 'portals',
+    hash: '#/letter-editor',
+    slug: 'letter-editor',
+    icon: '✉️',
+    labelEn: 'Letter & WhatsApp',
+    labelGu: 'લેટર / WhatsApp',
+    descEn: 'Admin-only MS Word style letter & WhatsApp broadcast editor',
+    descGu: 'એડમિન માટે લેટર અને WhatsApp મેસેજ એડિટર',
+    storageKey: 'trust_letter_editor_enabled',
+    envDisableKey: 'VITE_DISABLE_LETTER_EDITOR',
+    adminOnly: true,
+    badgeEn: 'Admin',
+    badgeGu: 'એડમિન'
   }
 ]
 

@@ -1,7 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import '../styles/PortalScaffold.css'
+import PortalTeamView from '../components/PortalTeamView'
+import PortalGalleryView from '../components/PortalGalleryView'
+import PortalLinkSettings from '../components/PortalLinkSettings'
+import { usePortalLinks } from '../components/usePortalLinks'
+import { getStoredAdminAuth } from '../matrimony/matrimonyApi'
 
-const TABS = [
+const BASE_TABS = [
   { id: 'apply', labelEn: 'Apply / Register', labelGu: 'નવું કાર્ડ અરજી' },
   { id: 'status', labelEn: 'Check Status', labelGu: 'સ્ટેટસ તપાસો' },
   { id: 'card', labelEn: 'Digital ID Preview', labelGu: 'ડિજિટલ કાર્ડ પ્રિવ્યૂ' },
@@ -10,6 +15,24 @@ const TABS = [
 
 export default function ElectionCardPage({ lang = 'en', onBack }) {
   const [activeTab, setActiveTab] = useState('apply')
+  const { mainConfig, setMainConfig, linkConfig, portalView } = usePortalLinks('election-card')
+  const adminAuth = getStoredAdminAuth()
+
+  useEffect(() => {
+    if (portalView === 'team' && linkConfig.showTeam) setActiveTab('team')
+    else if (portalView === 'gallery' && linkConfig.showGallery) setActiveTab('gallery')
+  }, [portalView, linkConfig.showTeam, linkConfig.showGallery])
+
+  const tabs = [
+    ...BASE_TABS.slice(0, 3),
+    ...(linkConfig.showTeam
+      ? [{ id: 'team', labelEn: '👥 Our Team', labelGu: '👥 અમારી ટીમ' }]
+      : []),
+    ...(linkConfig.showGallery
+      ? [{ id: 'gallery', labelEn: '🖼️ Gallery', labelGu: '🖼️ ગેલેરી' }]
+      : []),
+    BASE_TABS[3]
+  ]
 
   return (
     <div className="portal-page">
@@ -43,7 +66,7 @@ export default function ElectionCardPage({ lang = 'en', onBack }) {
 
         <section className="portal-toolbar">
           <div className="portal-tabs">
-            {TABS.map((tab) => (
+            {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -128,17 +151,46 @@ export default function ElectionCardPage({ lang = 'en', onBack }) {
           </section>
         )}
 
+        {activeTab === 'team' && (
+          <PortalTeamView
+            mainConfig={mainConfig}
+            committeeName={linkConfig.teamCommittee}
+            title={linkConfig.teamTitle}
+            lang={lang}
+            portalLabel={lang === 'en' ? 'Election Card' : 'ચૂંટણી કાર્ડ'}
+          />
+        )}
+
+        {activeTab === 'gallery' && (
+          <PortalGalleryView
+            mainConfig={mainConfig}
+            galleryTags={linkConfig.galleryTags}
+            title={linkConfig.galleryTitle}
+            lang={lang}
+            portalLabel={lang === 'en' ? 'Election Card' : 'ચૂંટણી કાર્ડ'}
+          />
+        )}
+
         {activeTab === 'admin' && (
-          <section className="portal-placeholder-box">
-            <strong>
-              {lang === 'en' ? 'Election Committee Admin Controls' : 'ચૂંટણી સમિતિ એડમિન કંટ્રોલ'}
-            </strong>
-            <p className="portal-card-desc">
-              {lang === 'en'
-                ? 'Configure voter eligibility rules, wards/zones, approval workflow, voter list Excel/PDF export, and QR verification.'
-                : 'મતદાર પાત્રતાના નિયમો, વોર્ડ/ઝોન, મંજૂરી પ્રક્રિયા અને મતદાર યાદી Excel/PDF એક્સપોર્ટ અહીં સેટ થશે.'}
-            </p>
-          </section>
+          <>
+            <section className="portal-placeholder-box">
+              <strong>
+                {lang === 'en' ? 'Election Committee Admin Controls' : 'ચૂંટણી સમિતિ એડમિન કંટ્રોલ'}
+              </strong>
+              <p className="portal-card-desc">
+                {lang === 'en'
+                  ? 'Configure voter eligibility rules, wards/zones, approval workflow, voter list Excel/PDF export, and QR verification.'
+                  : 'મતદાર પાત્રતાના નિયમો, વોર્ડ/ઝોન, મંજૂરી પ્રક્રિયા અને મતદાર યાદી Excel/PDF એક્સપોર્ટ અહીં સેટ થશે.'}
+              </p>
+            </section>
+            <PortalLinkSettings
+              portalId="election-card"
+              portalLabel="Election Card"
+              mainConfig={mainConfig}
+              idToken={adminAuth?.idToken}
+              onSaved={(updatedMain) => setMainConfig(updatedMain)}
+            />
+          </>
         )}
       </div>
     </div>

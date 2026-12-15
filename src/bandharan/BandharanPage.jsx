@@ -4,6 +4,10 @@ import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import "../newspaper/newspaper.css";
 import "./bandharan.css";
+import PortalTeamView from "../components/PortalTeamView";
+import PortalGalleryView from "../components/PortalGalleryView";
+import PortalLinkSettings from "../components/PortalLinkSettings";
+import { usePortalLinks } from "../components/usePortalLinks";
 import {
   DEFAULT_BANDHARAN_DATA,
   DEFAULT_VIBHAGS,
@@ -156,6 +160,13 @@ export default function BandharanPage({ lang = "en", onBack }) {
   const [store, setStore] = useState(DEFAULT_BANDHARAN_DATA);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState("reader"); // 'reader' | 'admin'
+  const {
+    mainConfig,
+    setMainConfig,
+    linkConfig,
+    portalView,
+    setPortalView
+  } = usePortalLinks("bandharan");
   const [adminTab, setAdminTab] = useState("editor"); // 'editor' | 'vibhags' | 'tracker'
 
   // Reader states
@@ -731,9 +742,9 @@ export default function BandharanPage({ lang = "en", onBack }) {
   }, [activeSection?.contentHtml]);
 
   return (
-    <div className={`bd-page${viewMode === "reader" ? " is-reader-mode" : ""}`}>
+    <div className={`bd-page${viewMode === "reader" && portalView === "main" ? " is-reader-mode" : ""}`}>
       {/* MOBILE 2-ROW NATIVE-STYLE READER BAR (Same smooth UX as Meghu Pushp!) */}
-      {viewMode === "reader" && (
+      {viewMode === "reader" && portalView === "main" && (
         <div className="bd-mobile-bar">
           <div className="mp-slim-row1">
             <button
@@ -889,6 +900,28 @@ export default function BandharanPage({ lang = "en", onBack }) {
                   {copiedId === activeSection.id ? "✅ Link Copied" : "🔗 Copy Rule Link"}
                 </button>
               )}
+              {linkConfig.showTeam && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPortalView("team");
+                  }}
+                >
+                  👥 {lang === "gu" ? "અમારી ટીમ" : "Our Team"}
+                </button>
+              )}
+              {linkConfig.showGallery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPortalView("gallery");
+                  }}
+                >
+                  🖼️ {lang === "gu" ? "ફોટો ગેલેરી" : "Photo Gallery"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -944,7 +977,37 @@ export default function BandharanPage({ lang = "en", onBack }) {
         </div>
 
         <div className="bd-topbar-actions">
-          {viewMode === "reader" && (
+          {viewMode === "reader" && (linkConfig.showTeam || linkConfig.showGallery) && (
+            <div className="px-view-tabs" role="tablist" aria-label="Bandharan Sections">
+              <button
+                type="button"
+                className={`px-view-tab${portalView === "main" ? " is-active" : ""}`}
+                onClick={() => setPortalView("main")}
+              >
+                📜 {lang === "gu" ? "નિયમો" : "Rules"}
+              </button>
+              {linkConfig.showTeam && (
+                <button
+                  type="button"
+                  className={`px-view-tab${portalView === "team" ? " is-active" : ""}`}
+                  onClick={() => setPortalView("team")}
+                >
+                  👥 {lang === "gu" ? "અમારી ટીમ" : "Our Team"}
+                </button>
+              )}
+              {linkConfig.showGallery && (
+                <button
+                  type="button"
+                  className={`px-view-tab${portalView === "gallery" ? " is-active" : ""}`}
+                  onClick={() => setPortalView("gallery")}
+                >
+                  🖼️ {lang === "gu" ? "ગેલેરી" : "Gallery"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {viewMode === "reader" && portalView === "main" && (
             <button
               type="button"
               className="mp-btn mp-btn-ghost"
@@ -985,8 +1048,30 @@ export default function BandharanPage({ lang = "en", onBack }) {
         </div>
       </header>
 
+      {/* LINKED OUR TEAM VIEW */}
+      {viewMode === "reader" && portalView === "team" && (
+        <PortalTeamView
+          mainConfig={mainConfig}
+          committeeName={linkConfig.teamCommittee}
+          title={linkConfig.teamTitle}
+          lang={lang}
+          portalLabel={lang === "gu" ? "બંધારણ" : "Bandharan"}
+        />
+      )}
+
+      {/* LINKED PHOTO & VIDEO GALLERY VIEW */}
+      {viewMode === "reader" && portalView === "gallery" && (
+        <PortalGalleryView
+          mainConfig={mainConfig}
+          galleryTags={linkConfig.galleryTags}
+          title={linkConfig.galleryTitle}
+          lang={lang}
+          portalLabel={lang === "gu" ? "બંધારણ" : "Bandharan"}
+        />
+      )}
+
       {/* READER VIEW */}
-      {viewMode === "reader" && (
+      {viewMode === "reader" && portalView === "main" && (
         <div className={`bd-reader-shell${indexOpen ? "" : " is-index-collapsed"}`}>
           {indexOpen && (
             <aside className="bd-index-panel" aria-label="Bandharan Index">
@@ -1318,7 +1403,25 @@ export default function BandharanPage({ lang = "en", onBack }) {
             >
               📊 Reader Tracker
             </button>
+            <button
+              type="button"
+              className={`mp-subtab${adminTab === "links" ? " is-active" : ""}`}
+              onClick={() => setAdminTab("links")}
+            >
+              🔗 Link Our Team &amp; Gallery
+            </button>
           </div>
+
+          {/* TAB: LINK OUR TEAM & PHOTO GALLERY */}
+          {adminTab === "links" && (
+            <PortalLinkSettings
+              portalId="bandharan"
+              portalLabel="Bandharan"
+              mainConfig={mainConfig}
+              idToken={adminAuth?.idToken}
+              onSaved={(updatedMain) => setMainConfig(updatedMain)}
+            />
+          )}
 
           {/* TAB 1: SECTION WEBPAGE EDITOR + MANAGE LIST */}
           {adminTab === "editor" && (
