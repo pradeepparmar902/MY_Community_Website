@@ -4,6 +4,7 @@ import {
   ensureMatrimonyStorageConfigLoaded,
   getStoredAccessRoles,
   getStoredAdminAuth,
+  isMasterAdminEmail,
   signInMatrimonyAdmin,
   signOutMatrimonyAdmin
 } from "../matrimony/matrimonyApi";
@@ -101,6 +102,104 @@ export function checkLetterEditorAccess(auth, allowedAdmins = []) {
   }
 
   return { allowed: false, isSuperAdmin: false, reason: "not_authorized" };
+}
+
+// ── PER-USER LETTER PRIVACY & SHARING HELPERS ──
+export function normalizeEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
+export function getLetterOwnerEmail(letter) {
+  return normalizeEmail(letter?.createdBy || letter?.updatedBy || "");
+}
+
+export function isLetterOwner(letter, userEmail, isSuperAdmin = false) {
+  const me = normalizeEmail(userEmail);
+  if (!me) return false;
+  if (!letter?.id) return true; // unsaved new draft belongs to current user
+  const owner = getLetterOwnerEmail(letter);
+  if (!owner) return Boolean(isSuperAdmin);
+  return owner === me;
+}
+
+export function canUserViewLetter(letter, userEmail, isSuperAdmin = false) {
+  const me = normalizeEmail(userEmail);
+  if (!me || !letter) return false;
+  const owner = getLetterOwnerEmail(letter);
+  if (owner && owner === me) return true;
+  const shared = Array.isArray(letter.sharedWith)
+    ? letter.sharedWith.map(normalizeEmail).filter(Boolean)
+    : [];
+  if (shared.includes(me)) return true;
+  if (!owner && isSuperAdmin) return true; // legacy draft without owner
+  return false;
+}
+
+// Returns ONLY users who have Letter & WhatsApp Editor access (for the Share dropdown)
+export function getEligibleLetterShareUsers(
+  mainConfig,
+  allowedAdmins = [],
+  excludeEmail = "",
+  letters = []
+) {
+  const excluded = normalizeEmail(excludeEmail);
+  const byEmail = new Map();
+
+  const addUser = (email, name = "", roleLabel = "Authorized Admin") => {
+    const clean = normalizeEmail(email);
+    if (!clean || clean === excluded) return;
+    if (!byEmail.has(clean)) {
+      byEmail.set(clean, {
+        email: clean,
+        name: String(name || "").trim() || clean,
+        roleLabel
+      });
+    } else if (name && byEmail.get(clean).name === clean) {
+      byEmail.get(clean).name = String(name).trim();
+    }
+  };
+
+  // 1. Main Admin Access Control roles who have letter_editor / all / Super Admin access
+  const roles = Array.isArray(mainConfig?.access?.roles)
+    ? mainConfig.access.roles
+    : getStoredAccessRoles();
+  (roles || []).forEach((r) => {
+    const email = normalizeEmail(r?.email);
+    if (!email) return;
+    const roleStr = String(r?.role || "").toLowerCase();
+    const isSuper =
+      roleStr.includes("super") ||
+      roleStr.includes("master") ||
+      r?.isMaster === true ||
+      isMasterAdminEmail(email);
+    const hasPerm =
+      Array.isArray(r?.permissions) &&
+      (r.permissions.includes("letter_editor") || r.permissions.includes("all"));
+    if (isSuper || hasPerm) {
+      addUser(email, r?.name || r?.label || "", isSuper ? "Super Admin" : r?.role || "Letter Admin");
+    }
+  });
+
+  // 2. Super Admin explicit grants in Letter Editor store
+  (allowedAdmins || []).forEach((entry) => {
+    if (typeof entry === "string") {
+      addUser(entry, "", "Letter Admin");
+    } else if (entry?.email) {
+      addUser(entry.email, entry.name || "", "Letter Admin");
+    }
+  });
+
+  // 3. Include Master Super Admin accounts that have authored letters (even if not in sub-admin roles)
+  (letters || []).forEach((l) => {
+    const owner = getLetterOwnerEmail(l);
+    if (owner && isMasterAdminEmail(owner)) {
+      addUser(owner, "", "Super Admin");
+    }
+  });
+
+  return Array.from(byEmail.values()).sort((a, b) =>
+    (a.name || a.email).localeCompare(b.name || b.email)
+  );
 }
 
 // Helper for Left Side Panel visibility (Admin-only, hidden from public)
