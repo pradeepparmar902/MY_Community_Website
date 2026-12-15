@@ -1339,6 +1339,19 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
               {/* LEFT SIDEBAR: 3 SEPARATE LIBRARIES (FINAL LETTERS | WHATSAPP/LETTER TEMPLATES | LETTERHEAD PRESETS) */}
               {showLibrary && (
               <aside className="le-library">
+                {/* MOBILE FULL-SCREEN DRAWER HEADER (hidden on desktop) */}
+                <div className="le-library-mob-bar">
+                  <strong>📚 Stored Files &amp; Templates</strong>
+                  <button
+                    type="button"
+                    className="le-btn le-btn-ghost"
+                    style={{ padding: "5px 12px", fontSize: "0.78rem" }}
+                    onClick={() => setShowLibrary(false)}
+                  >
+                    ✕ Close
+                  </button>
+                </div>
+
                 {/* 3-TAB LIBRARY SWITCHER */}
                 <div
                   style={{
@@ -1421,7 +1434,10 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                           <div
                             key={tpl.id}
                             className="le-tpl-card"
-                            onClick={() => handleApplyLetterheadTemplate(tpl)}
+                            onClick={() => {
+                              handleApplyLetterheadTemplate(tpl);
+                              if (isMobileViewport()) setShowLibrary(false);
+                            }}
                             title="Click to apply this letterhead + alignment & formatting"
                           >
                             {tpl.letterheadUrl ? (
@@ -1515,7 +1531,10 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                             key={tpl.id}
                             className="le-draft-item"
                             style={{ borderColor: "#c7d2fe", background: "#fafaff" }}
-                            onClick={() => handleUseContentTemplate(tpl)}
+                            onClick={() => {
+                              handleUseContentTemplate(tpl);
+                              if (isMobileViewport()) setShowLibrary(false);
+                            }}
                           >
                             <div className="le-draft-title">📋 {tpl.name}</div>
                             {tpl.subject && (
@@ -1529,6 +1548,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                               </span>
                             </div>
                             <div
+                              className="le-draft-actions"
                               style={{ display: "flex", gap: 6, marginTop: 7 }}
                               onClick={(e) => e.stopPropagation()}
                             >
@@ -1536,7 +1556,10 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                                 type="button"
                                 className="le-mini-btn"
                                 style={{ background: "#4338ca", color: "#fff", borderColor: "#4338ca" }}
-                                onClick={() => handleUseContentTemplate(tpl)}
+                                onClick={() => {
+                                  handleUseContentTemplate(tpl);
+                                  if (isMobileViewport()) setShowLibrary(false);
+                                }}
                               >
                                 ✨ Use Template
                               </button>
@@ -1575,32 +1598,37 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                           type="button"
                           className="le-btn le-btn-primary"
                           style={{ padding: "5px 10px", fontSize: "0.74rem" }}
-                          onClick={handleStartNewLetter}
+                          onClick={() => {
+                            handleStartNewLetter();
+                            if (isMobileViewport()) setShowLibrary(false);
+                          }}
                         >
                           + New Letter
                         </button>
                       </div>
 
-                      <input
-                        type="text"
-                        className="le-input"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="🔍 Search letters / subjects..."
-                      />
+                      <div className="le-library-filters">
+                        <input
+                          type="text"
+                          className="le-input"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="🔍 Search letters / subjects..."
+                        />
 
-                      <select
-                        className="le-select"
-                        value={categoryFilter}
-                        onChange={(e) => setCategoryFilter(e.target.value)}
-                      >
-                        <option value="All">All Categories</option>
-                        {LETTER_CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                        <select
+                          className="le-select"
+                          value={categoryFilter}
+                          onChange={(e) => setCategoryFilter(e.target.value)}
+                        >
+                          <option value="All">All Categories</option>
+                          {LETTER_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     <div className="le-library-list">
@@ -1632,10 +1660,35 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                               } else {
                                 setPreviewMode("a4");
                               }
+                              if (isMobileViewport()) setShowLibrary(false);
                             }}
                           >
-                            <div className="le-draft-title">
-                              {item.title || item.subject || "Untitled Letter"}
+                            <div className="le-draft-row-top">
+                              <div className="le-draft-title">
+                                {item.title || item.subject || "Untitled Letter"}
+                              </div>
+                              <div
+                                className="le-draft-actions"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="le-mini-btn"
+                                  onClick={() => handleDuplicateLetter(item)}
+                                  title="Duplicate"
+                                >
+                                  📄 Copy
+                                </button>
+                                <button
+                                  type="button"
+                                  className="le-mini-btn"
+                                  style={{ color: "#b91c1c" }}
+                                  onClick={() => handleDeleteLetter(item.id)}
+                                  title="Delete"
+                                >
+                                  🗑️
+                                </button>
+                              </div>
                             </div>
                             <div className="le-draft-meta">
                               <span className="le-chip">{item.category || "General"}</span>
@@ -1647,30 +1700,6 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                                 {item.status === "final" ? "Final" : "Draft"}
                               </span>
                               <span>{item.date || ""}</span>
-                            </div>
-                            <div
-                              style={{
-                                display: "flex",
-                                gap: 6,
-                                marginTop: 7
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                className="le-mini-btn"
-                                onClick={() => handleDuplicateLetter(item)}
-                              >
-                                📄 Copy
-                              </button>
-                              <button
-                                type="button"
-                                className="le-mini-btn"
-                                style={{ color: "#b91c1c" }}
-                                onClick={() => handleDeleteLetter(item.id)}
-                              >
-                                🗑️ Delete
-                              </button>
                             </div>
                           </div>
                         ))

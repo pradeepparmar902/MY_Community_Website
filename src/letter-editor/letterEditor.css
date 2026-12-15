@@ -833,7 +833,7 @@
   }
   .le-library {
     position: static;
-    max-height: 320px;
+    max-height: 65vh;
   }
   .le-preview-panel {
     position: static;
@@ -846,6 +846,36 @@
     padding: 14px 12px;
     min-height: 520px;
   }
+}
+
+.le-library-mob-bar {
+  display: none;
+}
+
+.le-library-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.le-draft-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.le-draft-row-top .le-draft-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.le-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .le-mob-quickbar {
@@ -872,6 +902,72 @@
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid #f1f5f9;
+}
+
+@media (max-width: 767px) {
+  /* Full-screen mobile file browser drawer when Library is expanded */
+  .le-library {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    background: #fff;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+  }
+  .le-library-mob-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: linear-gradient(135deg, #0f2d3a 0%, #164e63 100%);
+    color: #fff;
+    font-size: 0.92rem;
+    flex-shrink: 0;
+  }
+  .le-library-head {
+    padding: 8px 10px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .le-library-filters {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 6px;
+  }
+  .le-library-filters .le-input,
+  .le-library-filters .le-select {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+  }
+  .le-library-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 10px 24px;
+    gap: 6px;
+  }
+  .le-draft-item {
+    padding: 8px 10px;
+    border-radius: 9px;
+  }
+  .le-draft-title {
+    font-size: 0.84rem;
+    line-height: 1.25;
+  }
+  .le-draft-meta {
+    gap: 5px;
+    font-size: 0.7rem;
+  }
+  .le-draft-actions .le-mini-btn {
+    padding: 3px 6px;
+    font-size: 0.7rem;
+  }
 }
 
 @media (max-width: 640px) {
