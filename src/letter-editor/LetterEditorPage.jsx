@@ -2086,36 +2086,6 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       />
                     </div>
 
-                    {/* REF NO & DATE ROW */}
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        gap: 10,
-                        marginBottom: 10
-                      }}
-                    >
-                      <div className="le-field">
-                        <label>{fieldLabels.ref}</label>
-                        <input
-                          type="text"
-                          className="le-input"
-                          value={draft.refNo}
-                          onChange={(e) => setDraft({ ...draft, refNo: e.target.value })}
-                          placeholder="e.g. MMP/2026/042"
-                        />
-                      </div>
-                      <div className="le-field">
-                        <label>{fieldLabels.date}</label>
-                        <input
-                          type="date"
-                          className="le-input"
-                          value={draft.date}
-                          onChange={(e) => setDraft({ ...draft, date: e.target.value })}
-                        />
-                      </div>
-                    </div>
-
                     {/* EXTRA MS WORD INSERT TOOLS (BORDER LINE, BOXES, NUMBERED SECTION, TABLE, INLINE IMAGE) */}
                     <div className="le-word-bar">
                       <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#475569" }}>
@@ -2254,6 +2224,36 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                         Right ⇥
                       </button>
                       <span style={{ minWidth: 48, textAlign: "right" }}>Lvl {indentLevel}</span>
+                    </div>
+
+                    {/* REF NO & DATE ROW */}
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: 10,
+                        marginBottom: 10
+                      }}
+                    >
+                      <div className="le-field">
+                        <label>{fieldLabels.ref}</label>
+                        <input
+                          type="text"
+                          className="le-input"
+                          value={draft.refNo}
+                          onChange={(e) => setDraft({ ...draft, refNo: e.target.value })}
+                          placeholder="e.g. MMP/2026/042"
+                        />
+                      </div>
+                      <div className="le-field">
+                        <label>{fieldLabels.date}</label>
+                        <input
+                          type="date"
+                          className="le-input"
+                          value={draft.date}
+                          onChange={(e) => setDraft({ ...draft, date: e.target.value })}
+                        />
+                      </div>
                     </div>
 
                     {/* RECIPIENT (TO) */}
