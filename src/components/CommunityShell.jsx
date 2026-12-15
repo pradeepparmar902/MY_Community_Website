@@ -4,7 +4,9 @@ import {
   canSeeLetterEditorMenu,
   checkLetterEditorAccess,
   getLetterEditorAuth,
-  loadLetterEditorStore
+  loadLetterEditorStore,
+  signInLetterEditorAdmin,
+  signOutLetterEditorAdmin
 } from '../letter-editor/letterEditorApi'
 import './CommunityShell.css'
 
@@ -23,17 +25,24 @@ export default function CommunityShell({
   children
 }) {
   const [canViewAdminPortals, setCanViewAdminPortals] = useState(() => canSeeLetterEditorMenu())
+  const [portalAuth, setPortalAuth] = useState(() => getLetterEditorAuth())
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [adminLoginOpen, setAdminLoginOpen] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPass, setLoginPass] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginErr, setLoginErr] = useState('')
 
   useEffect(() => {
     let mounted = true
     const syncAuth = async () => {
+      const auth = getLetterEditorAuth()
+      if (mounted) setPortalAuth(auth)
       // Fast local check first (instant for Super Admin & cached sub-admins)
       const localAllowed = canSeeLetterEditorMenu()
       if (mounted) setCanViewAdminPortals(localAllowed)
 
       // If logged in as a sub-admin on a fresh device (e.g. mobile), verify against cloud allowedAdmins
-      const auth = getLetterEditorAuth()
       if (auth?.idToken && !localAllowed) {
         try {
           const store = await loadLetterEditorStore(auth.idToken)
@@ -56,6 +65,47 @@ export default function CommunityShell({
       window.removeEventListener('trust-auth-changed', syncAuth)
     }
   }, [activePortalId, mobileOpen])
+
+  const handlePortalAdminLogin = async (e) => {
+    e.preventDefault()
+    setLoginBusy(true)
+    setLoginErr('')
+    try {
+      const signed = await signInLetterEditorAdmin(loginEmail.trim(), loginPass)
+      setPortalAuth(signed)
+      // Check cloud allowedAdmins so delegated sub-admins immediately unlock their pages
+      let allowed = canSeeLetterEditorMenu()
+      if (!allowed && signed?.idToken) {
+        try {
+          const store = await loadLetterEditorStore(signed.idToken)
+          allowed = checkLetterEditorAccess(signed, store?.allowedAdmins).allowed
+        } catch {
+          // ignore
+        }
+      }
+      setCanViewAdminPortals(allowed)
+      setAdminLoginOpen(false)
+      setLoginEmail('')
+      setLoginPass('')
+      window.dispatchEvent(new Event('trust-auth-changed'))
+      window.dispatchEvent(new Event('storage'))
+    } catch (err) {
+      setLoginErr(err?.message || 'Invalid email or password.')
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  const handlePortalAdminLogout = () => {
+    signOutLetterEditorAdmin()
+    setPortalAuth(null)
+    setCanViewAdminPortals(false)
+    window.dispatchEvent(new Event('trust-auth-changed'))
+    window.dispatchEvent(new Event('storage'))
+    if (activePortalId === 'letter-editor') {
+      navigateToPortal('home')
+    }
+  }
 
   const modules = getEnabledPortalModules()
   const portalModules = modules.filter(
@@ -223,6 +273,41 @@ export default function CommunityShell({
         </nav>
 
         <div className="cs-sidebar-footer">
+          {/* Portal Admin Sign-In (grants access only to permitted portal pages & functions — separate from Footer Backend Login) */}
+          {portalAuth?.email ? (
+            <div className="cs-admin-pill" title={`Signed in as ${portalAuth.email}`}>
+              <span>🛡️</span>
+              {!isCompact && (
+                <>
+                  <span className="cs-admin-email">{portalAuth.email}</span>
+                  <button
+                    type="button"
+                    className="cs-admin-logout"
+                    onClick={handlePortalAdminLogout}
+                    title="Sign Out"
+                  >
+                    {lang === 'en' ? 'Logout' : 'લોગઆઉટ'}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="cs-admin-signin-btn"
+              onClick={() => {
+                setLoginErr('')
+                setAdminLoginOpen(true)
+              }}
+              title={lang === 'en' ? 'Portal Admin Sign In' : 'પોર્ટલ એડમિન સાઇન ઇન'}
+            >
+              <span>🔐</span>
+              {!isCompact && (
+                <span>{lang === 'en' ? 'Admin Sign In' : 'એડમિન સાઇન ઇન'}</span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             className="cs-lang-btn"
@@ -234,6 +319,74 @@ export default function CommunityShell({
           </button>
         </div>
       </aside>
+
+      {/* Portal Admin Sign-In Modal */}
+      {adminLoginOpen && (
+        <div
+          className="cs-modal-backdrop"
+          onClick={() => setAdminLoginOpen(false)}
+        >
+          <form
+            className="cs-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handlePortalAdminLogin}
+          >
+            <div className="cs-modal-head">
+              <strong>🔐 {lang === 'en' ? 'Portal Admin Sign In' : 'પોર્ટલ એડમિન સાઇન ઇન'}</strong>
+              <button
+                type="button"
+                className="cs-modal-close"
+                onClick={() => setAdminLoginOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <p className="cs-modal-sub">
+              {lang === 'en'
+                ? 'Sign in with your admin email to unlock your permitted community portal pages & tools.'
+                : 'તમારા એડમિન ઈમેલથી સાઇન ઇન કરો અને મંજૂર કરેલ પોર્ટલ વિભાગોનો ઉપયોગ કરો.'}
+            </p>
+            {loginErr && <div className="cs-modal-err">{loginErr}</div>}
+            <label className="cs-modal-label">
+              {lang === 'en' ? 'Admin Email' : 'એડમિન ઈમેલ'}
+              <input
+                type="email"
+                className="cs-modal-input"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                required
+                placeholder="admin@example.com"
+                autoComplete="username"
+              />
+            </label>
+            <label className="cs-modal-label">
+              {lang === 'en' ? 'Password' : 'પાસવર્ડ'}
+              <input
+                type="password"
+                className="cs-modal-input"
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+                required
+                placeholder="••••••••"
+                autoComplete="current-password"
+              />
+            </label>
+            <button
+              type="submit"
+              className="cs-modal-submit"
+              disabled={loginBusy}
+            >
+              {loginBusy
+                ? lang === 'en'
+                  ? 'Signing in...'
+                  : 'સાઇન ઇન થઈ રહ્યું છે...'
+                : lang === 'en'
+                  ? 'Sign In'
+                  : 'સાઇન ઇન કરો'}
+            </button>
+          </form>
+        </div>
+      )}
 
       <div className="cs-main">{children}</div>
 
