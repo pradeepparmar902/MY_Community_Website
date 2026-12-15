@@ -2685,7 +2685,7 @@ const fbSaveUserProfile = async (localId, data, idToken) => {
   return await res.json();
 };
 
-const fbFetchAllUsers = async (idToken) => {
+export const fbFetchAllUsers = async (idToken) => {
   const res = await fetch(`${import.meta.env.VITE_API_BASE_URL || '/api.php'}/users?pageSize=100`, {
     headers: { "Authorization": `Bearer ${idToken}` }
   });

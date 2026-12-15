@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fbFetchAllUsers } from "../CharitableTrust";
 import "./newspaper.css";
 import NewsDeskPanel from "./NewsDeskPanel";
 import ReaderAnalyticsPanel from "./ReaderAnalyticsPanel";
@@ -88,6 +89,9 @@ export default function NewspaperPage({ lang = "en", onBack }) {
   const [teamEmail, setTeamEmail] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teamRole, setTeamRole] = useState("assistant_editor");
+  const [registeredUsers, setRegisteredUsers] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [userSearch, setUserSearch] = useState("");
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPass, setLoginPass] = useState("");
@@ -138,24 +142,85 @@ export default function NewspaperPage({ lang = "en", onBack }) {
     return res;
   };
 
+  const loadRegisteredUsers = async () => {
+    if (!adminAuth?.idToken) return;
+    setLoadingUsers(true);
+    try {
+      const list = await fbFetchAllUsers(adminAuth.idToken);
+      const map = new Map();
+      (Array.isArray(list) ? list : []).forEach((u) => {
+        const email = String(u?.email || "").trim().toLowerCase();
+        if (!email || !email.includes("@")) return;
+        if (!map.has(email)) {
+          map.set(email, {
+            email,
+            name: String(u?.name || u?.fullName || "").trim()
+          });
+        }
+      });
+      setRegisteredUsers(
+        Array.from(map.values()).sort((a, b) =>
+          (a.name || a.email).localeCompare(b.name || b.email)
+        )
+      );
+    } catch {
+      // ignore
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewMode === "admin" && adminTab === "team" && canPublish && adminAuth?.idToken) {
+      loadRegisteredUsers();
+    }
+  }, [viewMode, adminTab, canPublish, adminAuth?.idToken]);
+
+  const filteredRegisteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return registeredUsers;
+    return registeredUsers.filter(
+      (u) =>
+        u.email.includes(q) ||
+        (u.name && u.name.toLowerCase().includes(q))
+    );
+  }, [registeredUsers, userSearch]);
+
   const handleAddTeamMember = async (e) => {
     e.preventDefault();
     const cleanEmail = teamEmail.trim().toLowerCase();
-    if (!cleanEmail) return;
+    if (!cleanEmail) {
+      setFeedback({ type: "error", message: "Please select a registered user email from the dropdown." });
+      return;
+    }
+    const regMatch = registeredUsers.find((u) => u.email === cleanEmail);
+    if (!regMatch) {
+      setFeedback({
+        type: "error",
+        message: "Only registered email addresses can be granted Editorial / Assistant Editor access."
+      });
+      return;
+    }
+    const effectiveRole = isMasterAdmin ? teamRole : "assistant_editor";
     const existing = store.editorialTeam || [];
     const filtered = existing.filter((m) => String(m.email || "").toLowerCase() !== cleanEmail);
     const nextTeam = [
       ...filtered,
       {
         email: cleanEmail,
-        name: teamName.trim() || cleanEmail.split("@")[0],
-        role: teamRole,
+        name: teamName.trim() || regMatch.name || cleanEmail.split("@")[0],
+        role: effectiveRole,
         addedAt: new Date().toISOString()
       }
     ];
     await handleSaveFullStore({ ...store, editorialTeam: nextTeam });
-    setTeamEmail("");
     setTeamName("");
+    setTeamEmail("");
+    setUserSearch("");
+    setFeedback({
+      type: "success",
+      message: `Access granted to ${cleanEmail} (${effectiveRole === "assistant_editor" ? "Assistant Editor" : effectiveRole}).`
+    });
   };
 
   const handleRemoveTeamMember = async (emailToRemove) => {
@@ -1459,7 +1524,7 @@ export default function NewspaperPage({ lang = "en", onBack }) {
             >
               📊 Reader Tracker
             </button>
-            {isMasterAdmin && (
+            {canPublish && (
               <button
                 type="button"
                 className={`mp-subtab${adminTab === "team" ? " is-active" : ""}`}
@@ -1901,53 +1966,99 @@ export default function NewspaperPage({ lang = "en", onBack }) {
             </>
           )}
 
-          {/* TAB 3: EDITORIAL TEAM ACCESS (Master Admin) */}
-          {adminTab === "team" && isMasterAdmin && (
+          {/* TAB 3: EDITORIAL TEAM ACCESS (Admin & Editor — Registered Emails Only) */}
+          {adminTab === "team" && canPublish && (
             <section className="mp-card">
-              <h2>👥 Editorial Team Access (Editor &amp; Assistant Editor)</h2>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                <h2 style={{ margin: 0 }}>👥 Editorial Team Access (Editor &amp; Assistant Editor)</h2>
+                <button
+                  type="button"
+                  className="mp-btn mp-btn-outline"
+                  style={{ padding: "5px 11px", fontSize: "0.78rem" }}
+                  onClick={loadRegisteredUsers}
+                  disabled={loadingUsers}
+                >
+                  {loadingUsers ? "⏳ Loading..." : `🔄 Refresh Registered Users (${registeredUsers.length})`}
+                </button>
+              </div>
               <p style={{ margin: "0 0 14px", fontSize: "0.86rem", color: "#475569" }}>
-                Add email addresses of your <strong>Editors</strong> and{" "}
-                <strong>Assistant Editors</strong> here. All three roles (Admin, Editor, Assistant
-                Editor) can add &amp; update Current/Future News in the News Desk. Editors and
-                Admins can also upload &amp; publish Final Edition PDFs.
+                Select a <strong>registered user email</strong> below to grant{" "}
+                <strong>Assistant Editor</strong> {isMasterAdmin ? "or Editor " : ""}access. Only
+                registered accounts can be added — unregistered emails are blocked.
               </p>
 
               <form onSubmit={handleAddTeamMember} className="mp-form-grid" style={{ marginBottom: 18 }}>
                 <div className="mp-field">
-                  <label>Team Member Name</label>
+                  <label>Search Registered User (Optional)</label>
+                  <input
+                    type="text"
+                    className="mp-input"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="🔍 Filter by name or email..."
+                  />
+                </div>
+                <div className="mp-field">
+                  <label>Select Registered Email Address *</label>
+                  <select
+                    className="mp-select"
+                    required
+                    value={teamEmail}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTeamEmail(val);
+                      const found = registeredUsers.find((u) => u.email === val);
+                      if (found?.name) setTeamName(found.name);
+                    }}
+                    disabled={loadingUsers}
+                  >
+                    <option value="">
+                      {loadingUsers
+                        ? "Loading registered users..."
+                        : filteredRegisteredUsers.length === 0
+                          ? "No matching registered users"
+                          : `-- Select registered email (${filteredRegisteredUsers.length}) --`}
+                    </option>
+                    {filteredRegisteredUsers.map((u) => (
+                      <option key={u.email} value={u.email}>
+                        {u.name ? `${u.name} (${u.email})` : u.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="mp-field">
+                  <label>Display Name</label>
                   <input
                     type="text"
                     className="mp-input"
                     value={teamName}
                     onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="e.g., Sureshbhai Gohil"
-                  />
-                </div>
-                <div className="mp-field">
-                  <label>Login Email Address *</label>
-                  <input
-                    type="email"
-                    className="mp-input"
-                    required
-                    value={teamEmail}
-                    onChange={(e) => setTeamEmail(e.target.value)}
-                    placeholder="assistant@..."
+                    placeholder="Auto-filled from registered profile"
                   />
                 </div>
                 <div className="mp-field">
                   <label>Editorial Role</label>
                   <select
                     className="mp-select"
-                    value={teamRole}
+                    value={isMasterAdmin ? teamRole : "assistant_editor"}
                     onChange={(e) => setTeamRole(e.target.value)}
+                    disabled={!isMasterAdmin}
                   >
                     <option value="assistant_editor">Assistant Editor (News Desk Only)</option>
-                    <option value="editor">Editor (News Desk + Publish Final PDF Editions)</option>
-                    <option value="admin">Admin (Full Access)</option>
+                    {isMasterAdmin && (
+                      <>
+                        <option value="editor">Editor (News Desk + Publish Final PDF Editions)</option>
+                        <option value="admin">Admin (Full Access)</option>
+                      </>
+                    )}
                   </select>
                 </div>
-                <div className="mp-field" style={{ justifyContent: "flex-end" }}>
-                  <button type="submit" className="mp-btn mp-btn-accent">
+                <div className="mp-field" style={{ justifyContent: "flex-end", gridColumn: "1 / -1" }}>
+                  <button
+                    type="submit"
+                    className="mp-btn mp-btn-accent"
+                    disabled={!teamEmail || loadingUsers}
+                  >
                     ➕ Add / Update Team Member
                   </button>
                 </div>
