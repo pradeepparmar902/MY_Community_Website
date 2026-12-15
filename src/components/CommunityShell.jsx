@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { getEnabledPortalModules, navigateToPortal } from '../config/portalModules'
-import { canSeeLetterEditorMenu } from '../letter-editor/letterEditorApi'
+import {
+  canSeeLetterEditorMenu,
+  checkLetterEditorAccess,
+  getLetterEditorAuth,
+  loadLetterEditorStore
+} from '../letter-editor/letterEditorApi'
 import './CommunityShell.css'
 
 const isDirectReaderDeepLink = () => {
@@ -18,17 +23,39 @@ export default function CommunityShell({
   children
 }) {
   const [canViewAdminPortals, setCanViewAdminPortals] = useState(() => canSeeLetterEditorMenu())
+  const [mobileOpen, setMobileOpen] = useState(false)
 
   useEffect(() => {
-    const syncAuth = () => setCanViewAdminPortals(canSeeLetterEditorMenu())
+    let mounted = true
+    const syncAuth = async () => {
+      // Fast local check first (instant for Super Admin & cached sub-admins)
+      const localAllowed = canSeeLetterEditorMenu()
+      if (mounted) setCanViewAdminPortals(localAllowed)
+
+      // If logged in as a sub-admin on a fresh device (e.g. mobile), verify against cloud allowedAdmins
+      const auth = getLetterEditorAuth()
+      if (auth?.idToken && !localAllowed) {
+        try {
+          const store = await loadLetterEditorStore(auth.idToken)
+          if (mounted) {
+            setCanViewAdminPortals(checkLetterEditorAccess(auth, store?.allowedAdmins).allowed)
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
     syncAuth()
     window.addEventListener('storage', syncAuth)
     window.addEventListener('focus', syncAuth)
+    window.addEventListener('trust-auth-changed', syncAuth)
     return () => {
+      mounted = false
       window.removeEventListener('storage', syncAuth)
       window.removeEventListener('focus', syncAuth)
+      window.removeEventListener('trust-auth-changed', syncAuth)
     }
-  }, [activePortalId])
+  }, [activePortalId, mobileOpen])
 
   const modules = getEnabledPortalModules()
   const portalModules = modules.filter(
@@ -44,7 +71,6 @@ export default function CommunityShell({
     if ((activePortalId === 'newspaper' || activePortalId === 'bandharan') && isDirectReaderDeepLink()) return true
     return window.localStorage?.getItem('community_sidebar_collapsed') === 'true'
   })
-  const [mobileOpen, setMobileOpen] = useState(false)
 
   useEffect(() => {
     if ((activePortalId === 'newspaper' || activePortalId === 'bandharan') && isDirectReaderDeepLink()) {

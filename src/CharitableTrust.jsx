@@ -3208,6 +3208,39 @@ function Navbar({ C, lang, setLang, setPage, auth, onShowLogin, globalProfile, o
                       </button>
                     </div>
                   )}
+                  {auth?.email && (() => {
+                    const em = String(auth.email || "").trim().toLowerCase();
+                    const roles = Array.isArray(C?.accessRoles) ? C.accessRoles : [];
+                    const match = roles.find(r => String(r?.email || "").trim().toLowerCase() === em);
+                    const allowed = !match || match.isMaster || String(match.role || "").toLowerCase().includes("super") || (Array.isArray(match.permissions) && match.permissions.includes("letter_editor"));
+                    if (!allowed) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawer(false);
+                          window.location.hash = "#/letter-editor";
+                          window.dispatchEvent(new HashChangeEvent("hashchange"));
+                        }}
+                        style={{
+                          padding: "11px 14px",
+                          borderRadius: 10,
+                          background: "linear-gradient(135deg,#0f2d3a,#164e63)",
+                          border: "none",
+                          color: "white",
+                          fontWeight: 700,
+                          fontSize: ".85rem",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 8
+                        }}
+                      >
+                        ✉️ Letter &amp; WhatsApp Editor
+                      </button>
+                    );
+                  })()}
                 </div>
               )}
             </div>
