@@ -4,7 +4,11 @@ import PortalTeamView from '../components/PortalTeamView'
 import PortalGalleryView from '../components/PortalGalleryView'
 import PortalLinkSettings from '../components/PortalLinkSettings'
 import { usePortalLinks } from '../components/usePortalLinks'
-import { getStoredAdminAuth } from '../matrimony/matrimonyApi'
+import {
+  getStoredAccessRoles,
+  getStoredAdminAuth,
+  isMasterAdminEmail
+} from '../matrimony/matrimonyApi'
 
 const BASE_TABS = [
   { id: 'apply', labelEn: 'Apply / Register', labelGu: 'નવું કાર્ડ અરજી' },
@@ -17,6 +21,22 @@ export default function ElectionCardPage({ lang = 'en', onBack }) {
   const [activeTab, setActiveTab] = useState('apply')
   const { mainConfig, setMainConfig, linkConfig, portalView } = usePortalLinks('election-card')
   const adminAuth = getStoredAdminAuth()
+  const hasElectionAdminAccess = (() => {
+    if (!adminAuth?.idToken || !adminAuth?.email) return false
+    const cleanEmail = String(adminAuth.email).trim().toLowerCase()
+    if (isMasterAdminEmail(cleanEmail)) return true
+    const roles = Array.isArray(mainConfig?.access?.roles)
+      ? mainConfig.access.roles
+      : getStoredAccessRoles()
+    const match = (roles || []).find(
+      (r) => String(r?.email || '').trim().toLowerCase() === cleanEmail
+    )
+    return Boolean(
+      match &&
+        Array.isArray(match.permissions) &&
+        (match.permissions.includes('election_card') || match.permissions.includes('all'))
+    )
+  })()
 
   useEffect(() => {
     if (portalView === 'team' && linkConfig.showTeam) setActiveTab('team')
@@ -31,7 +51,7 @@ export default function ElectionCardPage({ lang = 'en', onBack }) {
     ...(linkConfig.showGallery
       ? [{ id: 'gallery', labelEn: '🖼️ Gallery', labelGu: '🖼️ ગેલેરી' }]
       : []),
-    BASE_TABS[3]
+    ...(hasElectionAdminAccess ? [BASE_TABS[3]] : [])
   ]
 
   return (

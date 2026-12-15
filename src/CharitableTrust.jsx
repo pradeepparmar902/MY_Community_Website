@@ -10922,6 +10922,10 @@ const ANAV = [
   {id:"meritlist",label:"Reports & Lists",icon:"📊"},
   {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"},
   {id:"letter_editor",label:"Letter & WhatsApp Editor",icon:"✉️"},
+  {id:"newspaper",label:"Meghu Pushp Admin",icon:"📰"},
+  {id:"newspaper_assistant",label:"Meghu Pushp Asst. Editor",icon:"📝"},
+  {id:"bandharan",label:"Bandharan Admin",icon:"📜"},
+  {id:"election_card",label:"Election Card Admin",icon:"🪪"},
   ...(isMatrimonyEnabled() ? [{id:"matrimony",label:"Matrimony Admin",icon:"💍"}] : [])
 ];
 
@@ -13673,8 +13677,16 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
         <div style={{flex:1,padding:"10px 6px",overflowY:"auto"}}>
           {visibleNav.map(item=>(
             <div key={item.id} onClick={()=>{
-              if (item.id === "matrimony") {
-                window.location.hash = "#/matrimony";
+              const portalHashMap = {
+                matrimony: "#/matrimony",
+                newspaper: "#/newspaper",
+                newspaper_assistant: "#/newspaper",
+                bandharan: "#/bandharan",
+                election_card: "#/election-card",
+                letter_editor: "#/letter-editor"
+              };
+              if (portalHashMap[item.id]) {
+                window.location.hash = portalHashMap[item.id];
                 if (mob) setOpen(false);
                 return;
               }
