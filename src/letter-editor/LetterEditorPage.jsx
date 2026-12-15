@@ -145,7 +145,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const isMobileViewport = () => typeof window !== "undefined" && window.innerWidth < 768;
   const [showLibrary, setShowLibrary] = useState(() => !isMobileViewport());
   const [mobileToolsOpen, setMobileToolsOpen] = useState(() => !isMobileViewport());
-  const [mobileMetaOpen, setMobileMetaOpen] = useState(() => !isMobileViewport());
+  const [mobileMetaOpen, setMobileMetaOpen] = useState(false);
   const [showLivePreview, setShowLivePreview] = useState(true);
   const [previewMode, setPreviewMode] = useState("a4"); // 'a4' | 'whatsapp'
   const [previewZoom, setPreviewZoom] = useState(() =>
@@ -1645,52 +1645,28 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   </button>
                 </div>
 
-                {/* 3-TAB LIBRARY SWITCHER */}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr 1fr",
-                    gap: 4,
-                    padding: "8px 8px 6px",
-                    background: "#f8fafc",
-                    borderBottom: "1px solid #e2e8f0"
-                  }}
-                >
+                {/* 3-TAB SEGMENTED LIBRARY SWITCHER */}
+                <div className="le-seg-tabs">
                   <button
                     type="button"
-                    className="le-mini-btn"
-                    style={
-                      libraryTab === "letters"
-                        ? { background: "#0f2d3a", color: "#fff", borderColor: "#0f2d3a", padding: "6px 4px", fontSize: "0.71rem" }
-                        : { padding: "6px 4px", fontSize: "0.71rem" }
-                    }
+                    className={`le-seg-tab${libraryTab === "letters" ? " is-active is-letters" : ""}`}
                     onClick={() => setLibraryTab("letters")}
                   >
-                    📚 Letters ({visibleLetters.length})
+                    📚 Letters <span>{visibleLetters.length}</span>
                   </button>
                   <button
                     type="button"
-                    className="le-mini-btn"
-                    style={
-                      libraryTab === "templates"
-                        ? { background: "#4338ca", color: "#fff", borderColor: "#4338ca", padding: "6px 4px", fontSize: "0.71rem" }
-                        : { padding: "6px 4px", fontSize: "0.71rem" }
-                    }
+                    className={`le-seg-tab${libraryTab === "templates" ? " is-active is-templates" : ""}`}
                     onClick={() => setLibraryTab("templates")}
                   >
-                    📋 Templates ({visibleContentTemplates.length})
+                    📋 Tpl <span>{visibleContentTemplates.length}</span>
                   </button>
                   <button
                     type="button"
-                    className="le-mini-btn"
-                    style={
-                      libraryTab === "letterheads"
-                        ? { background: "#e8650a", color: "#fff", borderColor: "#e8650a", padding: "6px 4px", fontSize: "0.71rem" }
-                        : { padding: "6px 4px", fontSize: "0.71rem" }
-                    }
+                    className={`le-seg-tab${libraryTab === "letterheads" ? " is-active is-lh" : ""}`}
                     onClick={() => setLibraryTab("letterheads")}
                   >
-                    ⭐ LH ({(store.letterheadTemplates || []).length})
+                    ⭐ LH <span>{(store.letterheadTemplates || []).length}</span>
                   </button>
                 </div>
 
@@ -2124,8 +2100,8 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
               <main className="le-editor-col">
                 {toast && <div className={`le-toast ${toast.type}`}>{toast.text}</div>}
 
-                {/* TOP ACTION RIBBON (Compact Expand/Collapse on Mobile, Full Ribbon on Desktop) */}
-                <div className="le-card">
+                {/* TOP ACTION COMMAND BAR (Clean 2-Tier SaaS Toolbar) */}
+                <div className="le-card le-cmd-card">
                   {/* Mobile-only compact 1-row quick bar */}
                   <div className="le-mob-quickbar">
                     <button
@@ -2160,39 +2136,67 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   </div>
 
                   {mobileToolsOpen && (
-                  <div className="le-ribbon">
-                    <div className="le-ribbon-group">
+                  <div className="le-cmd-wrap">
+                    {/* Row 1: Primary Actions */}
+                    <div className="le-cmd-primary">
                       <button
                         type="button"
-                        className="le-btn le-btn-outline"
+                        className="le-cmd-btn is-subtle"
                         onClick={() => setShowLibrary((p) => !p)}
                         title="Toggle Letter Library sidebar"
                       >
-                        {showLibrary ? "« Hide Library" : "📚 Library »"}
+                        {showLibrary ? "« Library" : "📚 Library"}
                       </button>
                       <button
                         type="button"
-                        className="le-btn le-btn-primary"
+                        className="le-cmd-btn is-primary"
                         onClick={handleSaveLetter}
                         disabled={saving}
                         title="Save this as a Final Letter / WhatsApp message in your Saved Letters library"
                       >
-                        {saving ? "Saving..." : "💾 Save Final Letter / WhatsApp"}
+                        {saving ? "Saving..." : "💾 Save"}
                       </button>
                       <button
                         type="button"
-                        className="le-btn le-btn-outline"
-                        style={{ borderColor: "#4338ca", color: "#4338ca", background: "#eef2ff" }}
+                        className="le-cmd-btn is-whatsapp"
+                        onClick={handleOpenWhatsAppModal}
+                        title="Open WhatsApp Preview & Share"
+                      >
+                        💬 WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        className="le-cmd-btn is-outline"
+                        onClick={() => printOfficialLetterPdf(draft, paginatedPages)}
+                        title="Generate printable A4 PDF"
+                      >
+                        📄 PDF ({paginatedPages.length}p)
+                      </button>
+                      <button
+                        type="button"
+                        className={`le-cmd-btn ${showLivePreview ? "is-slate" : "is-outline"}`}
+                        style={{ marginLeft: "auto" }}
+                        onClick={() => setShowLivePreview((p) => !p)}
+                        title="Toggle right-side Live Preview panel"
+                      >
+                        👁️ {showLivePreview ? "Preview: ON" : "Preview"}
+                      </button>
+                    </div>
+
+                    {/* Row 2: Secondary Utilities */}
+                    <div className="le-cmd-secondary">
+                      <button
+                        type="button"
+                        className="le-util-btn"
                         onClick={handleSaveAsContentTemplate}
                         disabled={saving}
                         title="Save as a reusable WhatsApp / Letter Template (stored separately from Final Letters)"
                       >
-                        📋 Save as Template
+                        📋 Save Template
                       </button>
                       <button
                         type="button"
-                        className="le-btn le-btn-outline"
-                        style={{ borderColor: "#0284c7", color: "#0369a1", background: "#f0f9ff" }}
+                        className={`le-util-btn${Array.isArray(draft.sharedWith) && draft.sharedWith.length > 0 ? " is-shared" : ""}`}
                         onClick={() => handleOpenShareAccess(draft)}
                         disabled={saving || !isLetterOwner(draft, currentUserEmail, access.isSuperAdmin)}
                         title="Share this specific letter with another user who has Letter & WhatsApp access"
@@ -2204,41 +2208,19 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       </button>
                       <button
                         type="button"
-                        className="le-btn le-btn-outline"
-                        onClick={() => printOfficialLetterPdf(draft, paginatedPages)}
-                      >
-                        📄 Generate PDF / Print ({paginatedPages.length}p)
-                      </button>
-                      <button
-                        type="button"
-                        className="le-btn le-btn-whatsapp"
-                        onClick={handleOpenWhatsAppModal}
-                      >
-                        💬 WhatsApp Preview &amp; Share
-                      </button>
-                    </div>
-
-                    <div className="le-ribbon-group">
-                      <button
-                        type="button"
-                        className="le-btn le-btn-outline"
+                        className="le-util-btn"
                         onClick={() => setMediaPickerTarget("letterhead")}
+                        title="Import letterhead image from Media Library"
                       >
-                        📁 Import Letterhead
+                        🖼️ Letterhead
                       </button>
                       <button
                         type="button"
-                        className="le-btn le-btn-outline"
+                        className="le-util-btn"
                         onClick={() => fileImportRef.current?.click()}
+                        title="Import Word (.docx) or Text (.txt) document"
                       >
-                        📥 Import Word / .txt
-                      </button>
-                      <button
-                        type="button"
-                        className={`le-btn ${showLivePreview ? "le-btn-primary" : "le-btn-outline"}`}
-                        onClick={() => setShowLivePreview((p) => !p)}
-                      >
-                        {showLivePreview ? "👁️ Live Preview: ON" : "👁️ Show Final Preview"}
+                        📥 Import Word/.txt
                       </button>
                       <input
                         ref={fileImportRef}
