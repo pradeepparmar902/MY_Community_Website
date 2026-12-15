@@ -110,7 +110,7 @@ export function normalizeEmail(email) {
 }
 
 export function getLetterOwnerEmail(letter) {
-  return normalizeEmail(letter?.createdBy || letter?.updatedBy || "");
+  return normalizeEmail(letter?.createdBy || letter?.savedBy || letter?.updatedBy || "");
 }
 
 export function isLetterOwner(letter, userEmail, isSuperAdmin = false) {

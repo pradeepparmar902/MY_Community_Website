@@ -174,8 +174,8 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminName, setNewAdminName] = useState("");
 
-  // Per-letter Share Access modal (share specific letter with another Letter Editor user)
-  const [shareAccessLetterId, setShareAccessLetterId] = useState("");
+  // Per-item Share Access modal (share specific Letter OR Template with another Letter Editor user)
+  const [shareAccessTarget, setShareAccessTarget] = useState(null); // { type: 'letter' | 'template', id: string } | null
   const [shareTargetEmail, setShareTargetEmail] = useState("");
 
   // Open Rate Tracker state
@@ -243,10 +243,13 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
     [mainConfig, store.allowedAdmins, currentUserEmail, store.letters]
   );
 
-  const shareAccessLetter = useMemo(
-    () => (store.letters || []).find((x) => x.id === shareAccessLetterId) || null,
-    [store.letters, shareAccessLetterId]
-  );
+  const shareAccessItem = useMemo(() => {
+    if (!shareAccessTarget?.id) return null;
+    if (shareAccessTarget.type === "template") {
+      return (store.contentTemplates || []).find((x) => x.id === shareAccessTarget.id) || null;
+    }
+    return (store.letters || []).find((x) => x.id === shareAccessTarget.id) || null;
+  }, [store.letters, store.contentTemplates, shareAccessTarget]);
 
   const mediaItems = useMemo(() => {
     const raw = Array.isArray(mainConfig?.mediaLibrary) ? mainConfig.mediaLibrary : [];
@@ -387,7 +390,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
         auth?.idToken
       );
       setStore(nextStore);
-      if (shareAccessLetterId === id) setShareAccessLetterId("");
+      if (shareAccessTarget?.type === "letter" && shareAccessTarget?.id === id) {
+        setShareAccessTarget(null);
+      }
       if (draft.id === id) {
         const nextVisible = nextLetters.filter((x) =>
           canUserViewLetter(x, currentUserEmail, access.isSuperAdmin)
@@ -437,20 +442,28 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
     }
   };
 
-  const handleOpenShareAccess = (letterObj) => {
-    if (!letterObj?.id) {
-      notify("err", "Please save this letter first before sharing it with another user.");
+  const handleOpenShareAccess = (itemObj, type = "letter") => {
+    if (!itemObj?.id) {
+      notify(
+        "err",
+        type === "template"
+          ? "Please save this template first before sharing it."
+          : "Please save this letter first before sharing it with another user."
+      );
       return;
     }
-    if (!isLetterOwner(letterObj, currentUserEmail, access.isSuperAdmin)) {
-      notify("err", "Only the creator of this letter can manage sharing access.");
+    if (!isLetterOwner(itemObj, currentUserEmail, access.isSuperAdmin)) {
+      notify(
+        "err",
+        `Only the creator of this ${type === "template" ? "template" : "letter"} can manage sharing access.`
+      );
       return;
     }
-    setShareAccessLetterId(letterObj.id);
+    setShareAccessTarget({ type, id: itemObj.id });
     setShareTargetEmail("");
   };
 
-  const handleShareLetterWithUser = async (letterId, targetEmail) => {
+  const handleShareItemWithUser = async (type, itemId, targetEmail) => {
     const clean = normalizeEmail(targetEmail);
     if (!clean) return;
     const isEligible = eligibleShareUsers.some((u) => u.email === clean);
@@ -460,8 +473,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
     }
     setSaving(true);
     try {
-      const nextLetters = (store.letters || []).map((x) => {
-        if (x.id !== letterId) return x;
+      const storeKey = type === "template" ? "contentTemplates" : "letters";
+      const nextList = (store[storeKey] || []).map((x) => {
+        if (x.id !== itemId) return x;
         const prev = Array.isArray(x.sharedWith) ? x.sharedWith.map(normalizeEmail) : [];
         if (prev.includes(clean)) return x;
         return {
@@ -471,29 +485,30 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
         };
       });
       const nextStore = await saveLetterEditorStore(
-        { ...store, letters: nextLetters },
+        { ...store, [storeKey]: nextList },
         auth?.idToken
       );
       setStore(nextStore);
-      if (draft.id === letterId) {
-        const updated = nextLetters.find((x) => x.id === letterId);
+      if (type === "letter" && draft.id === itemId) {
+        const updated = nextList.find((x) => x.id === itemId);
         if (updated) setDraft(updated);
       }
       setShareTargetEmail("");
-      notify("ok", `Shared letter with ${clean}`);
+      notify("ok", `Shared ${type === "template" ? "template" : "letter"} with ${clean}`);
     } catch (err) {
-      notify("err", err?.message || "Failed to share letter.");
+      notify("err", err?.message || "Failed to share.");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleUnshareLetterWithUser = async (letterId, targetEmail) => {
+  const handleUnshareItemWithUser = async (type, itemId, targetEmail) => {
     const clean = normalizeEmail(targetEmail);
     setSaving(true);
     try {
-      const nextLetters = (store.letters || []).map((x) => {
-        if (x.id !== letterId) return x;
+      const storeKey = type === "template" ? "contentTemplates" : "letters";
+      const nextList = (store[storeKey] || []).map((x) => {
+        if (x.id !== itemId) return x;
         return {
           ...x,
           sharedWith: (Array.isArray(x.sharedWith) ? x.sharedWith : []).filter(
@@ -502,17 +517,44 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
         };
       });
       const nextStore = await saveLetterEditorStore(
-        { ...store, letters: nextLetters },
+        { ...store, [storeKey]: nextList },
         auth?.idToken
       );
       setStore(nextStore);
-      if (draft.id === letterId) {
-        const updated = nextLetters.find((x) => x.id === letterId);
+      if (type === "letter" && draft.id === itemId) {
+        const updated = nextList.find((x) => x.id === itemId);
         if (updated) setDraft(updated);
       }
       notify("ok", `Removed access for ${clean}`);
     } catch (err) {
       notify("err", err?.message || "Failed to revoke access.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLeaveSharedTemplate = async (tplId) => {
+    if (!window.confirm("Remove this shared template from your list?")) return;
+    setSaving(true);
+    try {
+      const nextTpls = (store.contentTemplates || []).map((t) =>
+        t.id === tplId
+          ? {
+              ...t,
+              sharedWith: (Array.isArray(t.sharedWith) ? t.sharedWith : []).filter(
+                (e) => normalizeEmail(e) !== currentUserEmail
+              )
+            }
+          : t
+      );
+      const nextStore = await saveLetterEditorStore(
+        { ...store, contentTemplates: nextTpls },
+        auth?.idToken
+      );
+      setStore(nextStore);
+      notify("ok", "Removed from your shared templates.");
+    } catch (err) {
+      notify("err", err?.message || "Failed to remove shared template.");
     } finally {
       setSaving(false);
     }
@@ -750,7 +792,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
         signatoryName: draft.signatoryName || "",
         signatoryRole: draft.signatoryRole || "",
         savedAt: new Date().toISOString(),
-        savedBy: auth?.email || "admin"
+        savedBy: currentUserEmail || auth?.email || "admin",
+        createdBy: currentUserEmail || auth?.email || "admin",
+        sharedWith: []
       };
       const nextStore = await saveLetterEditorStore(
         { ...store, contentTemplates: [newTpl, ...existing] },
@@ -793,6 +837,12 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   };
 
   const handleDeleteContentTemplate = async (tplId) => {
+    const target = (store.contentTemplates || []).find((t) => t.id === tplId);
+    if (!target) return;
+    if (!isLetterOwner(target, currentUserEmail, access.isSuperAdmin)) {
+      notify("err", "Only the creator of this template can delete it.");
+      return;
+    }
     if (!window.confirm("Delete this Letter / WhatsApp template?")) return;
     setSaving(true);
     try {
@@ -802,6 +852,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
         auth?.idToken
       );
       setStore(nextStore);
+      if (shareAccessTarget?.type === "template" && shareAccessTarget?.id === tplId) {
+        setShareAccessTarget(null);
+      }
       notify("ok", "Template deleted.");
     } catch (err) {
       notify("err", err?.message || "Failed to delete template.");
@@ -810,16 +863,23 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
     }
   };
 
-  const filteredContentTemplates = useMemo(() => {
+  const visibleContentTemplates = useMemo(() => {
     const list = Array.isArray(store.contentTemplates) ? store.contentTemplates : [];
-    const q = templateSearch.trim().toLowerCase();
-    if (!q) return list;
+    if (!currentUserEmail) return [];
     return list.filter((t) =>
+      canUserViewLetter(t, currentUserEmail, access.isSuperAdmin)
+    );
+  }, [store.contentTemplates, currentUserEmail, access.isSuperAdmin]);
+
+  const filteredContentTemplates = useMemo(() => {
+    const q = templateSearch.trim().toLowerCase();
+    if (!q) return visibleContentTemplates;
+    return visibleContentTemplates.filter((t) =>
       [t.name, t.subject, t.category]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q))
     );
-  }, [store.contentTemplates, templateSearch]);
+  }, [visibleContentTemplates, templateSearch]);
 
   // Auto-paginate letter into Page 1, Page 2, Page 3... for both Live Preview and PDF!
   const paginatedPages = useMemo(() => {
@@ -1618,7 +1678,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                     }
                     onClick={() => setLibraryTab("templates")}
                   >
-                    📋 Templates ({(store.contentTemplates || []).length})
+                    📋 Templates ({visibleContentTemplates.length})
                   </button>
                   <button
                     type="button"
@@ -1759,7 +1819,11 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                           No WhatsApp or Letter templates saved yet. Draft a reusable message (e.g. Meeting Invite) and click <strong>📋 Save as Template</strong>!
                         </div>
                       ) : (
-                        filteredContentTemplates.map((tpl) => (
+                        filteredContentTemplates.map((tpl) => {
+                          const ownedByMe = isLetterOwner(tpl, currentUserEmail, access.isSuperAdmin);
+                          const ownerEmail = getLetterOwnerEmail(tpl);
+                          const sharedCount = Array.isArray(tpl.sharedWith) ? tpl.sharedWith.length : 0;
+                          return (
                           <div
                             key={tpl.id}
                             className="le-draft-item"
@@ -1779,10 +1843,30 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                               <span className="le-chip" style={{ background: "#e0e7ff", color: "#3730a3" }}>
                                 {tpl.category || "Template"}
                               </span>
+                              {ownedByMe ? (
+                                <span
+                                  className="le-chip"
+                                  style={
+                                    sharedCount > 0
+                                      ? { background: "#e0f2fe", color: "#0369a1" }
+                                      : { background: "#f1f5f9", color: "#475569" }
+                                  }
+                                >
+                                  {sharedCount > 0 ? `👥 Shared (${sharedCount})` : "🔒 Private"}
+                                </span>
+                              ) : (
+                                <span
+                                  className="le-chip"
+                                  style={{ background: "#fef3c7", color: "#92400e" }}
+                                  title={`Shared by ${ownerEmail}`}
+                                >
+                                  📩 Shared by {ownerEmail.split("@")[0] || "owner"}
+                                </span>
+                              )}
                             </div>
                             <div
                               className="le-draft-actions"
-                              style={{ display: "flex", gap: 6, marginTop: 7 }}
+                              style={{ display: "flex", gap: 6, marginTop: 7, flexWrap: "wrap" }}
                               onClick={(e) => e.stopPropagation()}
                             >
                               <button
@@ -1796,17 +1880,46 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                               >
                                 ✨ Use Template
                               </button>
-                              <button
-                                type="button"
-                                className="le-mini-btn"
-                                style={{ color: "#b91c1c" }}
-                                onClick={() => handleDeleteContentTemplate(tpl.id)}
-                              >
-                                🗑️
-                              </button>
+                              {ownedByMe && (
+                                <button
+                                  type="button"
+                                  className="le-mini-btn"
+                                  style={
+                                    sharedCount > 0
+                                      ? { borderColor: "#0284c7", color: "#0369a1", background: "#e0f2fe" }
+                                      : { borderColor: "#cbd5e1", color: "#0f2d3a" }
+                                  }
+                                  onClick={() => handleOpenShareAccess(tpl, "template")}
+                                  title="Share this WhatsApp / Letter template with another authorized user"
+                                >
+                                  👥{sharedCount > 0 ? ` ${sharedCount}` : " Share"}
+                                </button>
+                              )}
+                              {ownedByMe ? (
+                                <button
+                                  type="button"
+                                  className="le-mini-btn"
+                                  style={{ color: "#b91c1c" }}
+                                  onClick={() => handleDeleteContentTemplate(tpl.id)}
+                                  title="Delete template"
+                                >
+                                  🗑️
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="le-mini-btn"
+                                  style={{ color: "#b91c1c" }}
+                                  onClick={() => handleLeaveSharedTemplate(tpl.id)}
+                                  title="Remove this shared template from my list"
+                                >
+                                  ✕
+                                </button>
+                              )}
                             </div>
                           </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   </>
@@ -3834,11 +3947,11 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
           </div>
         </div>
       )}
-      {/* MODAL 4: SHARE SPECIFIC LETTER WITH AUTHORIZED LETTER EDITOR USERS */}
-      {shareAccessLetter && (
+      {/* MODAL 4: SHARE SPECIFIC LETTER OR TEMPLATE WITH AUTHORIZED LETTER EDITOR USERS */}
+      {shareAccessItem && shareAccessTarget && (
         <div
           className="le-modal-backdrop"
-          onClick={() => setShareAccessLetterId("")}
+          onClick={() => setShareAccessTarget(null)}
         >
           <div
             className="le-modal"
@@ -3846,7 +3959,11 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="le-modal-head">
-              <h3>👥 Share Letter Access</h3>
+              <h3>
+                {shareAccessTarget.type === "template"
+                  ? "👥 Share Template Access"
+                  : "👥 Share Letter Access"}
+              </h3>
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <button
                   type="button"
@@ -3862,7 +3979,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   type="button"
                   className="le-btn le-btn-outline"
                   style={{ padding: "5px 12px", fontSize: "0.78rem" }}
-                  onClick={() => setShareAccessLetterId("")}
+                  onClick={() => setShareAccessTarget(null)}
                 >
                   ✕ Close
                 </button>
@@ -3878,19 +3995,22 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                 }}
               >
                 <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>
-                  Selected Letter / WhatsApp Draft
+                  {shareAccessTarget.type === "template"
+                    ? "Selected WhatsApp / Letter Template"
+                    : "Selected Letter / WhatsApp Draft"}
                 </div>
                 <div style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f2d3a", marginTop: 2 }}>
-                  {shareAccessLetter.title || shareAccessLetter.subject || "Untitled Letter"}
+                  {shareAccessItem.name || shareAccessItem.title || shareAccessItem.subject || "Untitled"}
                 </div>
                 <div style={{ fontSize: "0.75rem", color: "#475569", marginTop: 3 }}>
-                  Owner: <strong>{getLetterOwnerEmail(shareAccessLetter) || currentUserEmail}</strong> • Only you and users listed below can see this letter.
+                  Owner: <strong>{getLetterOwnerEmail(shareAccessItem) || currentUserEmail}</strong> • Only you and users listed below can see this{" "}
+                  {shareAccessTarget.type === "template" ? "template" : "letter"}.
                 </div>
               </div>
 
               {(() => {
                 const alreadyShared = (
-                  Array.isArray(shareAccessLetter.sharedWith) ? shareAccessLetter.sharedWith : []
+                  Array.isArray(shareAccessItem.sharedWith) ? shareAccessItem.sharedWith : []
                 ).map(normalizeEmail);
                 const availableUsers = eligibleShareUsers.filter(
                   (u) => !alreadyShared.includes(u.email)
@@ -3915,7 +4035,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                         >
                           {eligibleShareUsers.length === 0
                             ? "No other users currently have Letter & WhatsApp Editor access. Super Admin can add authorized users in the 🔐 Access tab or Main Admin → Access Control."
-                            : "This letter is already shared with all eligible Letter & WhatsApp users."}
+                            : `This ${shareAccessTarget.type === "template" ? "template" : "letter"} is already shared with all eligible Letter & WhatsApp users.`}
                         </div>
                       ) : (
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -3937,7 +4057,11 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                             className="le-btn le-btn-primary"
                             disabled={!shareTargetEmail || saving}
                             onClick={() =>
-                              handleShareLetterWithUser(shareAccessLetter.id, shareTargetEmail)
+                              handleShareItemWithUser(
+                                shareAccessTarget.type,
+                                shareAccessItem.id,
+                                shareTargetEmail
+                              )
                             }
                           >
                             {saving ? "Sharing..." : "+ Grant Access"}
@@ -3994,7 +4118,11 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                                   style={{ padding: "4px 10px", fontSize: "0.74rem" }}
                                   disabled={saving}
                                   onClick={() =>
-                                    handleUnshareLetterWithUser(shareAccessLetter.id, email)
+                                    handleUnshareItemWithUser(
+                                      shareAccessTarget.type,
+                                      shareAccessItem.id,
+                                      email
+                                    )
                                   }
                                 >
                                   ✕ Revoke
@@ -4010,7 +4138,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       <button
                         type="button"
                         className="le-btn le-btn-outline"
-                        onClick={() => setShareAccessLetterId("")}
+                        onClick={() => setShareAccessTarget(null)}
                       >
                         Cancel / Close
                       </button>
