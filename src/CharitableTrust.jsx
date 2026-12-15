@@ -13663,9 +13663,9 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
   const sw = open?(mob?240:220):56;
 
   return (
-    <div style={{display:"flex",minHeight:"100vh",background:"#F0F4F7"}}>
+    <div style={{display:"flex",minHeight:"100vh",background:"#F0F4F7",alignItems:"flex-start"}}>
       {mob && open && <div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:199}}/>}
-      <div className="as" style={{width:sw,transition:"width .3s",position:"fixed",top:0,left:0,bottom:0,zIndex:200,overflowX:"hidden",display:"flex",flexDirection:"column"}}>
+      <div className="as" style={mob ? {width:sw,transition:"width .3s",position:"fixed",top:0,left:0,bottom:0,zIndex:200,overflowX:"hidden",display:"flex",flexDirection:"column"} : {width:sw,flexShrink:0,transition:"width .3s",position:"sticky",top:0,height:"100vh",zIndex:200,overflowX:"hidden",display:"flex",flexDirection:"column"}}>
         <div style={{padding:"16px 12px",borderBottom:"1px solid rgba(255,255,255,.1)",display:"flex",alignItems:"center",gap:10,justifyContent:open?"flex-start":"center"}}>
           <LogoMark logo={{...C.trust.logo, size: 34, visible: true}} C={C} />
           {open && <div style={{fontFamily:"'Playfair Display',serif",color:"white",fontWeight:700,fontSize:".82rem",whiteSpace:"nowrap"}}>{C.trust.adminHeader || "Trust Admin"}</div>}
@@ -13723,7 +13723,7 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
         </div>
       </div>
 
-      <div style={{marginLeft:sw,flex:1,transition:"margin-left .3s",minHeight:"100vh",minWidth:0}}>
+      <div style={{marginLeft:mob ? sw : 0,flex:1,transition:"margin-left .3s",minHeight:"100vh",minWidth:0}}>
         {mob && !open && (
           <button onClick={()=>setOpen(true)} style={{position:"fixed",top:16,left:16,zIndex:100,background:"white",border:"1px solid var(--bd)",borderRadius:8,width:40,height:40,cursor:"pointer",fontSize:"1.2rem",boxShadow:"0 2px 8px rgba(0,0,0,0.1)",display:"flex",alignItems:"center",justifyContent:"center"}}>☰</button>
         )}
