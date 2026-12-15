@@ -7,6 +7,8 @@ import PortalTeamView from "../components/PortalTeamView";
 import PortalGalleryView from "../components/PortalGalleryView";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import { usePortalLinks } from "../components/usePortalLinks";
+import { fetchMainSiteConfig } from "../components/portalLinksApi";
+import { getStoredAccessRoles } from "../matrimony/matrimonyApi";
 import {
   canPublishFinalEdition,
   DEFAULT_NEWSPAPER_DATA,
@@ -142,22 +144,47 @@ export default function NewspaperPage({ lang = "en", onBack }) {
     return res;
   };
 
-  const loadRegisteredUsers = async () => {
+  const loadRegisteredUsers = async (forceRefresh = false) => {
     if (!adminAuth?.idToken) return;
     setLoadingUsers(true);
     try {
-      const list = await fbFetchAllUsers(adminAuth.idToken);
+      const [list, freshMain] = await Promise.all([
+        fbFetchAllUsers(adminAuth.idToken).catch(() => []),
+        forceRefresh ? fetchMainSiteConfig(true).catch(() => null) : Promise.resolve(mainConfig)
+      ]);
+      if (freshMain && forceRefresh) setMainConfig(freshMain);
       const map = new Map();
-      (Array.isArray(list) ? list : []).forEach((u) => {
-        const email = String(u?.email || "").trim().toLowerCase();
+      const addEntry = (emailRaw, nameRaw = "") => {
+        const email = String(emailRaw || "").trim().toLowerCase();
         if (!email || !email.includes("@")) return;
+        const cleanName = String(nameRaw || "").trim();
         if (!map.has(email)) {
-          map.set(email, {
-            email,
-            name: String(u?.name || u?.fullName || "").trim()
-          });
+          map.set(email, { email, name: cleanName });
+        } else if (cleanName && !map.get(email).name) {
+          map.get(email).name = cleanName;
         }
+      };
+
+      // 1. Registered community user profiles (/api.php/users)
+      (Array.isArray(list) ? list : []).forEach((u) => {
+        addEntry(u?.email, u?.name || u?.fullName || "");
       });
+
+      // 2. Registered staff / admin accounts from Main Admin -> Access Control
+      const roles = Array.isArray(freshMain?.access?.roles)
+        ? freshMain.access.roles
+        : Array.isArray(mainConfig?.access?.roles)
+          ? mainConfig.access.roles
+          : getStoredAccessRoles();
+      (roles || []).forEach((r) => {
+        addEntry(r?.email, r?.name || r?.label || "");
+      });
+
+      // 3. Currently signed-in admin/editor email
+      if (adminAuth?.email) {
+        addEntry(adminAuth.email, adminAuth?.name || "");
+      }
+
       setRegisteredUsers(
         Array.from(map.values()).sort((a, b) =>
           (a.name || a.email).localeCompare(b.name || b.email)
@@ -172,9 +199,9 @@ export default function NewspaperPage({ lang = "en", onBack }) {
 
   useEffect(() => {
     if (viewMode === "admin" && adminTab === "team" && canPublish && adminAuth?.idToken) {
-      loadRegisteredUsers();
+      loadRegisteredUsers(false);
     }
-  }, [viewMode, adminTab, canPublish, adminAuth?.idToken]);
+  }, [viewMode, adminTab, canPublish, adminAuth?.idToken, mainConfig]);
 
   const filteredRegisteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -1975,7 +2002,7 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                   type="button"
                   className="mp-btn mp-btn-outline"
                   style={{ padding: "5px 11px", fontSize: "0.78rem" }}
-                  onClick={loadRegisteredUsers}
+                  onClick={() => loadRegisteredUsers(true)}
                   disabled={loadingUsers}
                 >
                   {loadingUsers ? "⏳ Loading..." : `🔄 Refresh Registered Users (${registeredUsers.length})`}
