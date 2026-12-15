@@ -3799,7 +3799,8 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
               <h3>👥 Share Letter Access</h3>
               <button
                 type="button"
-                className="le-btn le-btn-ghost"
+                className="le-btn le-btn-outline"
+                style={{ padding: "5px 12px", fontSize: "0.78rem" }}
                 onClick={() => setShareAccessLetterId("")}
               >
                 ✕ Close
@@ -3941,6 +3942,16 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                           })}
                         </div>
                       )}
+                    </div>
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
+                      <button
+                        type="button"
+                        className="le-btn le-btn-outline"
+                        onClick={() => setShareAccessLetterId("")}
+                      >
+                        Cancel / Close
+                      </button>
                     </div>
                   </>
                 );
