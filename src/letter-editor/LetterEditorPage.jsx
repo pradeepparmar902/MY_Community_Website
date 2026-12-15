@@ -2116,6 +2116,146 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                       </div>
                     </div>
 
+                    {/* EXTRA MS WORD INSERT TOOLS (BORDER LINE, BOXES, NUMBERED SECTION, TABLE, INLINE IMAGE) */}
+                    <div className="le-word-bar">
+                      <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#475569" }}>
+                        Insert:
+                      </span>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() => insertSnippet("<hr/><p><br></p>")}
+                      >
+                        ➖ Border Line
+                      </button>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() =>
+                          insertSnippet(
+                            '<blockquote><strong>📌 ખાસ નોંધ / Important Notice:</strong> અહીં મહત્વની માહિતી લખો...</blockquote><p><br></p>'
+                          )
+                        }
+                      >
+                        ✨ Highlight Box
+                      </button>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() =>
+                          insertSnippet(
+                            "<ol><li>મુદ્દો ૧ / Point 1</li><li>મુદ્દો ૨ / Point 2</li><li>મુદ્દો ૩ / Point 3</li></ol><p><br></p>"
+                          )
+                        }
+                      >
+                        🔢 Numbered Section
+                      </button>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() =>
+                          insertSnippet(
+                            "<p><strong>વિગત કોષ્ટક / Details:</strong></p><p>૧. તારીખ / Date: __________</p><p>૨. સમય / Time: __________</p><p>૩. સ્થળ / Venue: __________</p><p><br></p>"
+                          )
+                        }
+                      >
+                        📋 Event / Venue Block
+                      </button>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() => setMediaPickerTarget("inline")}
+                      >
+                        🖼️ Inline Image (Media Library)
+                      </button>
+
+                      {/* EMOJI PICKER BUTTON + POPOVER */}
+                      <div className="le-emoji-wrap">
+                        <button
+                          type="button"
+                          className="le-mini-btn"
+                          style={
+                            emojiOpen
+                              ? { background: "#fff7ed", borderColor: "#e8650a", color: "#c2410c" }
+                              : undefined
+                          }
+                          onClick={() => setEmojiOpen((o) => !o)}
+                        >
+                          😊 Emoji ▾
+                        </button>
+                        {emojiOpen && (
+                          <div className="le-emoji-popover">
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                marginBottom: 4
+                              }}
+                            >
+                              <strong style={{ fontSize: "0.78rem", color: "#0f2d3a" }}>
+                                Insert Emoji at Cursor
+                              </strong>
+                              <button
+                                type="button"
+                                className="le-mini-btn"
+                                style={{ padding: "2px 6px", fontSize: "0.7rem" }}
+                                onClick={() => setEmojiOpen(false)}
+                              >
+                                ✕
+                              </button>
+                            </div>
+                            {EMOJI_GROUPS.map((grp) => (
+                              <div key={grp.label}>
+                                <div className="le-emoji-cat">{grp.label}</div>
+                                <div className="le-emoji-grid">
+                                  {grp.emojis.map((em) => (
+                                    <button
+                                      key={em}
+                                      type="button"
+                                      className="le-emoji-btn"
+                                      onClick={() => insertEmoji(em)}
+                                      title={`Insert ${em}`}
+                                    >
+                                      {em}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* MS WORD DRAGGABLE HORIZONTAL PARAGRAPH INDENT RULER */}
+                    <div className="le-ruler-bar">
+                      <span>📏 Paragraph Indent Ruler (MS Word):</span>
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() => applyParagraphIndent(indentLevel - 1)}
+                      >
+                        ⇤ Left
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={8}
+                        value={indentLevel}
+                        onChange={(e) => applyParagraphIndent(e.target.value)}
+                        style={{ flex: 1, minWidth: 120, accentColor: "#e8650a" }}
+                      />
+                      <button
+                        type="button"
+                        className="le-mini-btn"
+                        onClick={() => applyParagraphIndent(indentLevel + 1)}
+                      >
+                        Right ⇥
+                      </button>
+                      <span style={{ minWidth: 48, textAlign: "right" }}>Lvl {indentLevel}</span>
+                    </div>
+
                     {/* RECIPIENT (TO) */}
                     <div className="le-field" style={{ marginBottom: 10 }}>
                       <label>{fieldLabels.to}</label>
@@ -2285,146 +2425,6 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                             : "Enter letter / WhatsApp subject..."
                         }
                       />
-                    </div>
-
-                    {/* EXTRA MS WORD INSERT TOOLS (BORDER LINE, BOXES, NUMBERED SECTION, TABLE, INLINE IMAGE) */}
-                    <div className="le-word-bar">
-                      <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#475569" }}>
-                        Insert:
-                      </span>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() => insertSnippet("<hr/><p><br></p>")}
-                      >
-                        ➖ Border Line
-                      </button>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() =>
-                          insertSnippet(
-                            '<blockquote><strong>📌 ખાસ નોંધ / Important Notice:</strong> અહીં મહત્વની માહિતી લખો...</blockquote><p><br></p>'
-                          )
-                        }
-                      >
-                        ✨ Highlight Box
-                      </button>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() =>
-                          insertSnippet(
-                            "<ol><li>મુદ્દો ૧ / Point 1</li><li>મુદ્દો ૨ / Point 2</li><li>મુદ્દો ૩ / Point 3</li></ol><p><br></p>"
-                          )
-                        }
-                      >
-                        🔢 Numbered Section
-                      </button>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() =>
-                          insertSnippet(
-                            "<p><strong>વિગત કોષ્ટક / Details:</strong></p><p>૧. તારીખ / Date: __________</p><p>૨. સમય / Time: __________</p><p>૩. સ્થળ / Venue: __________</p><p><br></p>"
-                          )
-                        }
-                      >
-                        📋 Event / Venue Block
-                      </button>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() => setMediaPickerTarget("inline")}
-                      >
-                        🖼️ Inline Image (Media Library)
-                      </button>
-
-                      {/* EMOJI PICKER BUTTON + POPOVER */}
-                      <div className="le-emoji-wrap">
-                        <button
-                          type="button"
-                          className="le-mini-btn"
-                          style={
-                            emojiOpen
-                              ? { background: "#fff7ed", borderColor: "#e8650a", color: "#c2410c" }
-                              : undefined
-                          }
-                          onClick={() => setEmojiOpen((o) => !o)}
-                        >
-                          😊 Emoji ▾
-                        </button>
-                        {emojiOpen && (
-                          <div className="le-emoji-popover">
-                            <div
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                marginBottom: 4
-                              }}
-                            >
-                              <strong style={{ fontSize: "0.78rem", color: "#0f2d3a" }}>
-                                Insert Emoji at Cursor
-                              </strong>
-                              <button
-                                type="button"
-                                className="le-mini-btn"
-                                style={{ padding: "2px 6px", fontSize: "0.7rem" }}
-                                onClick={() => setEmojiOpen(false)}
-                              >
-                                ✕
-                              </button>
-                            </div>
-                            {EMOJI_GROUPS.map((grp) => (
-                              <div key={grp.label}>
-                                <div className="le-emoji-cat">{grp.label}</div>
-                                <div className="le-emoji-grid">
-                                  {grp.emojis.map((em) => (
-                                    <button
-                                      key={em}
-                                      type="button"
-                                      className="le-emoji-btn"
-                                      onClick={() => insertEmoji(em)}
-                                      title={`Insert ${em}`}
-                                    >
-                                      {em}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* MS WORD DRAGGABLE HORIZONTAL PARAGRAPH INDENT RULER */}
-                    <div className="le-ruler-bar">
-                      <span>📏 Paragraph Indent Ruler (MS Word):</span>
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() => applyParagraphIndent(indentLevel - 1)}
-                      >
-                        ⇤ Left
-                      </button>
-                      <input
-                        type="range"
-                        min={0}
-                        max={8}
-                        value={indentLevel}
-                        onChange={(e) => applyParagraphIndent(e.target.value)}
-                        style={{ flex: 1, minWidth: 120, accentColor: "#e8650a" }}
-                      />
-                      <button
-                        type="button"
-                        className="le-mini-btn"
-                        onClick={() => applyParagraphIndent(indentLevel + 1)}
-                      >
-                        Right ⇥
-                      </button>
-                      <span style={{ minWidth: 48, textAlign: "right" }}>Lvl {indentLevel}</span>
                     </div>
 
                     {/* RICH TEXT MS WORD-STYLE EDITOR */}
