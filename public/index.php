@@ -276,9 +276,10 @@ if (is_array($cfg)) {
             $gdFolder = trim((string)($cfg['storageConfig']['gdriveFolderId'] ?? ''));
             if ($gdUrl !== '' && function_exists('curl_init')) {
                 $payload = json_encode([
-                    'action' => 'db_get',
+                    'action' => 'dbRequest',
                     'collection' => 'letter_editor',
                     'docId' => 'main',
+                    'method' => 'GET',
                     'rootFolderId' => $gdFolder
                 ]);
                 $ch = curl_init($gdUrl);
