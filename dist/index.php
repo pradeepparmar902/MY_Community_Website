@@ -263,8 +263,9 @@ if (is_array($cfg)) {
     }
 
     // Dynamic Open Graph override for shared WhatsApp Notices & Official Letters (?page=notice&id=...)
+    // Also serves inline base64 header thumbnails as real HTTPS images (?page=notice_img&id=...) for WhatsApp crawler!
     $reqNoticeId = trim((string)($_GET['id'] ?? ''));
-    if ($reqPage === 'notice' && $reqNoticeId !== '') {
+    if (($reqPage === 'notice' || $reqPage === 'notice_img') && $reqNoticeId !== '') {
         $ltrCacheFile = sys_get_temp_dir() . '/trust_letter_og_' . md5(__DIR__) . '.json';
         $letters = null;
         if (file_exists($ltrCacheFile) && (time() - filemtime($ltrCacheFile) < 60) && !isset($_GET['refresh_seo'])) {
@@ -320,9 +321,27 @@ if (is_array($cfg)) {
         if (is_array($letters)) {
             foreach ($letters as $ltr) {
                 if (($ltr['id'] ?? '') === $reqNoticeId) {
-                    $lSub = trim((string)($ltr['subject'] ?? $ltr['title'] ?? 'Community Notice'));
-                    $lBodyPlain = trim(preg_replace('/\s+/', ' ', strip_tags((string)($ltr['bodyHtml'] ?? ''))));
                     $lBanner = trim((string)($ltr['waHeaderUrl'] ?? $ltr['letterheadUrl'] ?? ''));
+
+                    // If WhatsApp crawler requests ?page=notice_img&id=..., serve base64 image as real binary image!
+                    if ($reqPage === 'notice_img') {
+                        if (preg_match('#^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$#s', $lBanner, $dm)) {
+                            $bin = base64_decode($dm[2]);
+                            if ($bin !== false) {
+                                header('Content-Type: ' . $dm[1]);
+                                header('Cache-Control: public, max-age=3600');
+                                header('Content-Length: ' . strlen($bin));
+                                echo $bin;
+                                exit;
+                            }
+                        }
+                        http_response_code(404);
+                        exit;
+                    }
+
+                    $lSub = trim((string)($ltr['subject'] ?? $ltr['title'] ?? 'Community Notice'));
+                    $rawBodyHtml = str_replace(['</p>', '<br>', '<br/>', '<br />', '</li>'], ' ', (string)($ltr['bodyHtml'] ?? ''));
+                    $lBodyPlain = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($rawBodyHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
                     $ogTitle = $lSub;
                     $title = $ogTitle;
                     $ogDesc = $lBodyPlain !== '' ? mb_substr($lBodyPlain, 0, 220, 'UTF-8') : 'Tap to read official community notice.';
@@ -330,13 +349,22 @@ if (is_array($cfg)) {
                     if ($origin) {
                         $canonical = $origin . '/?page=notice&id=' . rawurlencode($reqNoticeId);
                     }
-                    if ($lBanner !== '' && preg_match('#^https?://#i', $lBanner)) {
-                        if (preg_match('#(?:id=|/d/)([a-zA-Z0-9_-]{15,})#', $lBanner, $gm) && stripos($lBanner, 'google') !== false) {
-                            $logoUrl = 'https://lh3.googleusercontent.com/d/' . $gm[1] . '=s1600';
-                        } else {
-                            $logoUrl = $lBanner;
+                    if ($lBanner !== '') {
+                        if (preg_match('#^data:image/#i', $lBanner) && $origin) {
+                            $logoUrl = $origin . '/?page=notice_img&id=' . rawurlencode($reqNoticeId);
+                            $isNewspaperShare = true;
+                        } elseif (preg_match('#^https?://#i', $lBanner)) {
+                            if (preg_match('#(?:id=|/d/)([a-zA-Z0-9_-]{15,})#', $lBanner, $gm) && stripos($lBanner, 'google') !== false) {
+                                $logoUrl = 'https://lh3.googleusercontent.com/d/' . $gm[1] . '=s1600';
+                            } else {
+                                $logoUrl = $lBanner;
+                            }
+                            $isNewspaperShare = true;
+                        } elseif ($origin) {
+                            // Relative Hostinger upload path (e.g. /uploads/Media_Library/...)
+                            $logoUrl = $origin . '/' . ltrim($lBanner, '/');
+                            $isNewspaperShare = true;
                         }
-                        $isNewspaperShare = true;
                     }
                     break;
                 }
