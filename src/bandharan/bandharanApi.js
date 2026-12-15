@@ -168,9 +168,7 @@ export const hasBandharanAdminAccess = (email, rolesOverride = null) => {
   if (!role || !Array.isArray(role.permissions)) return false;
   return (
     role.permissions.includes("bandharan") ||
-    role.permissions.includes("newspaper") ||
-    role.permissions.includes("editor") ||
-    role.permissions.includes("matrimony")
+    role.permissions.includes("all")
   );
 };
 

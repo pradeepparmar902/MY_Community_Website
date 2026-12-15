@@ -116,10 +116,21 @@ export default function NewspaperPage({ lang = "en", onBack }) {
     rootFolderUrl: ""
   });
 
-  const userRole = getNewspaperUserRole(adminAuth?.email, store?.editorialTeam);
+  const userRole = getNewspaperUserRole(
+    adminAuth?.email,
+    store?.editorialTeam,
+    mainConfig?.access?.roles
+  );
   const isAdmin = Boolean(userRole);
   const canPublish = canPublishFinalEdition(userRole);
   const isMasterAdmin = userRole === "admin";
+
+  // Keep adminAuth synced when user signs in/out via the Left Side Panel
+  useEffect(() => {
+    const syncAuth = () => setAdminAuth(getNewspaperAdminAuth());
+    window.addEventListener("storage", syncAuth);
+    return () => window.removeEventListener("storage", syncAuth);
+  }, []);
 
   const handleSaveFullStore = async (nextStorePayload) => {
     const res = await saveNewspaperData(nextStorePayload, adminAuth?.idToken || "");
@@ -960,15 +971,17 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                   🖼️ {lang === "en" ? "Photo Gallery" : "ફોટો ગેલેરી"}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  handleOpenAdmin();
-                }}
-              >
-                ⚙️ {lang === "en" ? "Editorial / Admin" : "એડિટોરિયલ / એડમિન"}
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleOpenAdmin();
+                  }}
+                >
+                  ⚙️ {lang === "en" ? "Editorial / Admin" : "એડિટોરિયલ / એડમિન"}
+                </button>
+              )}
               {isAdmin && (
                 <button
                   type="button"
@@ -1060,19 +1073,21 @@ export default function NewspaperPage({ lang = "en", onBack }) {
             </button>
           )}
 
-          <button
-            type="button"
-            className={`mp-btn ${viewMode === "admin" ? "mp-btn-accent" : "mp-btn-ghost"}`}
-            onClick={handleOpenAdmin}
-          >
-            {viewMode === "admin"
-              ? lang === "en"
-                ? "📖 Reader View"
-                : "📖 વાંચન વિભાગ"
-              : lang === "en"
-                ? "⚙️ Editorial / Admin"
-                : "⚙️ એડિટોરિયલ / એડમિન"}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className={`mp-btn ${viewMode === "admin" ? "mp-btn-accent" : "mp-btn-ghost"}`}
+              onClick={handleOpenAdmin}
+            >
+              {viewMode === "admin"
+                ? lang === "en"
+                  ? "📖 Reader View"
+                  : "📖 વાંચન વિભાગ"
+                : lang === "en"
+                  ? "⚙️ Editorial / Admin"
+                  : "⚙️ એડિટોરિયલ / એડમિન"}
+            </button>
+          )}
 
           {isAdmin && (
             <button type="button" className="mp-btn mp-btn-ghost" onClick={handleAdminLogout}>

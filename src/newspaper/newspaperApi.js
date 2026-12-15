@@ -166,7 +166,7 @@ export const getNewspaperUserRole = (email, editorialTeam = [], rolesOverride = 
     role.permissions.includes("newspaper") ||
     role.permissions.includes("meghupushp") ||
     role.permissions.includes("editor") ||
-    role.permissions.includes("matrimony")
+    role.permissions.includes("all")
   ) {
     return "editor";
   }

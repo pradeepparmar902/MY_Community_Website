@@ -268,7 +268,16 @@ export default function BandharanPage({ lang = "en", onBack }) {
     };
   }, [draggingRuler]);
 
-  const isAdmin = Boolean(adminAuth?.email && hasBandharanAdminAccess(adminAuth.email));
+  const isAdmin = Boolean(
+    adminAuth?.email && hasBandharanAdminAccess(adminAuth.email, mainConfig?.access?.roles)
+  );
+
+  // Keep adminAuth synced when user signs in/out via the Left Side Panel
+  useEffect(() => {
+    const syncAuth = () => setAdminAuth(getBandharanAdminAuth());
+    window.addEventListener("storage", syncAuth);
+    return () => window.removeEventListener("storage", syncAuth);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -922,15 +931,17 @@ export default function BandharanPage({ lang = "en", onBack }) {
                   🖼️ {lang === "gu" ? "ફોટો ગેલેરી" : "Photo Gallery"}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  handleOpenAdmin();
-                }}
-              >
-                ⚙️ {lang === "gu" ? "એડમિન / અપલોડ" : "Admin / Upload"}
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleOpenAdmin();
+                  }}
+                >
+                  ⚙️ {lang === "gu" ? "એડમિન / અપલોડ" : "Admin / Upload"}
+                </button>
+              )}
               {isAdmin && (
                 <button
                   type="button"
@@ -1022,19 +1033,21 @@ export default function BandharanPage({ lang = "en", onBack }) {
                   : "📑 Show Index »"}
             </button>
           )}
-          <button
-            type="button"
-            className={`mp-btn ${viewMode === "admin" ? "mp-btn-accent" : "mp-btn-ghost"}`}
-            onClick={handleOpenAdmin}
-          >
-            {viewMode === "admin"
-              ? lang === "gu"
-                ? "📖 વાંચન વિભાગ"
-                : "📖 Reader View"
-              : lang === "gu"
-                ? "⚙️ એડમિન / અપલોડ"
-                : "⚙️ Admin / Upload"}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className={`mp-btn ${viewMode === "admin" ? "mp-btn-accent" : "mp-btn-ghost"}`}
+              onClick={handleOpenAdmin}
+            >
+              {viewMode === "admin"
+                ? lang === "gu"
+                  ? "📖 વાંચન વિભાગ"
+                  : "📖 Reader View"
+                : lang === "gu"
+                  ? "⚙️ એડમિન / અપલોડ"
+                  : "⚙️ Admin / Upload"}
+            </button>
+          )}
           {isAdmin && (
             <button type="button" className="mp-btn mp-btn-ghost" onClick={handleAdminLogout}>
               Logout
@@ -1336,9 +1349,11 @@ export default function BandharanPage({ lang = "en", onBack }) {
                     ? "તમામ ૧૨ વિભાગ તૈયાર છે. એડમિન Word (.docx), Text (.txt) અથવા Image અપલોડ કરીને નિયમો પ્રકાશિત કરી શકે છે."
                     : "All 12 Bandharan Vibhags are ready. Admins can click 'Admin / Upload' to import Word (.docx), Text (.txt), or Images and format each rule as a webpage."}
                 </p>
-                <button type="button" className="mp-btn mp-btn-accent" onClick={handleOpenAdmin}>
-                  ⚙️ {lang === "gu" ? "પ્રથમ નિયમ ઉમેરો" : "Add First Bandharan Section"}
-                </button>
+                {isAdmin && (
+                  <button type="button" className="mp-btn mp-btn-accent" onClick={handleOpenAdmin}>
+                    ⚙️ {lang === "gu" ? "પ્રથમ નિયમ ઉમેરો" : "Add First Bandharan Section"}
+                  </button>
+                )}
               </div>
             )}
           </main>
