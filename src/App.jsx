@@ -6,6 +6,8 @@ import BandharanPage from './bandharan/BandharanPage'
 import ElectionCardPage from './election-card/ElectionCardPage'
 import LetterEditorPage from './letter-editor/LetterEditorPage'
 import PublicNoticePage from './letter-editor/PublicNoticePage'
+import CommunityPortalScaffoldPage from './components/CommunityPortalScaffoldPage'
+import { COMMUNITY_SCAFFOLD_PAGES } from './config/communityPagesConfig'
 import CommunityShell from './components/CommunityShell'
 import { navigateToPortal, resolveActivePortalId } from './config/portalModules'
 
@@ -59,6 +61,17 @@ function App() {
         return <BandharanPage lang={lang} onBack={handleBackToMain} />
       case 'election-card':
         return <ElectionCardPage lang={lang} onBack={handleBackToMain} />
+      case 'education':
+      case 'samuh-lagan':
+      case 'babasaheb':
+      case 'about-meghwal':
+        return (
+          <CommunityPortalScaffoldPage
+            config={COMMUNITY_SCAFFOLD_PAGES[activePortalId]}
+            lang={lang}
+            onBack={handleBackToMain}
+          />
+        )
       case 'letter-editor':
         return <LetterEditorPage lang={lang} onBack={handleBackToMain} />
       case 'home':

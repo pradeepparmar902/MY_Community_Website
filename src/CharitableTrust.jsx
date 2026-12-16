@@ -10926,6 +10926,10 @@ const ANAV = [
   {id:"newspaper_assistant",label:"Meghu Pushp Asst. Editor",icon:"📝"},
   {id:"bandharan",label:"Bandharan Admin",icon:"📜"},
   {id:"election_card",label:"Election Card Admin",icon:"🪪"},
+  {id:"education",label:"Education Admin",icon:"🎓"},
+  {id:"samuh_lagan",label:"Samuh Lagan Admin",icon:"💒"},
+  {id:"babasaheb",label:"Babasaheb Admin",icon:"⚖️"},
+  {id:"about_meghwal",label:"About Meghwal Admin",icon:"🏛️"},
   ...(isMatrimonyEnabled() ? [{id:"matrimony",label:"Matrimony Admin",icon:"💍"}] : [])
 ];
 
@@ -13683,6 +13687,10 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
                 newspaper_assistant: "#/newspaper",
                 bandharan: "#/bandharan",
                 election_card: "#/election-card",
+                education: "#/education",
+                samuh_lagan: "#/samuh-lagan",
+                babasaheb: "#/babasaheb",
+                about_meghwal: "#/about-meghwal",
                 letter_editor: "#/letter-editor"
               };
               if (portalHashMap[item.id]) {
