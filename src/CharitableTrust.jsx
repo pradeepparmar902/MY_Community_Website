@@ -7396,11 +7396,11 @@ function Gallery({ C }) {
           ))}
         </div>
 
-        {/* ── 5 TO 6 CARDS PER ROW PUBLIC GRID (4-row max height, scrollable beyond 4 rows like Our Team) ── */}
+        {/* ── 5 TO 6 CARDS PER ROW PUBLIC GRID (3-row max height, scrollable beyond 3 rows like Our Team) ── */}
         <div
           style={{
             overflowY: "auto",
-            maxHeight: w < 640 ? "560px" : "680px",
+            maxHeight: w < 640 ? "430px" : "520px",
             padding: w < 640 ? "12px" : "18px",
             background: "white",
             borderRadius: 20,
