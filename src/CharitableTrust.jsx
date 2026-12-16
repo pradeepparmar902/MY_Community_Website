@@ -22715,9 +22715,31 @@ function AdminTeam({ mob, C, setC, auth }) {
     ? items
     : items.filter(i => (i.committee || "Central Working Committee (CWC)") === activeCommittee);
 
+  const adminItemIds = new Set(
+    filteredAdminItems.filter(i => !i.isSeparator && i.id != null).map(i => String(i.id))
+  );
+  const isAdminHierarchyRoot = (i) => {
+    if (!i || i.isSeparator || i.parentId === "plain") return false;
+    const pid = i.parentId;
+    if (pid === null || pid === undefined || pid === "") return true;
+    return !adminItemIds.has(String(pid));
+  };
+  const adminHierarchyRoots = filteredAdminItems.filter(isAdminHierarchyRoot);
+
   // Hierarchy Renderer component (recursive)
-  const renderTree = (parentId = null) => {
-    let children = filteredAdminItems.filter(i => i.parentId === parentId);
+  const renderTree = (parentId = null, visited = new Set()) => {
+    let children =
+      parentId === null
+        ? [...adminHierarchyRoots]
+        : filteredAdminItems.filter(
+            i =>
+              !i.isSeparator &&
+              i.parentId !== null &&
+              i.parentId !== undefined &&
+              i.parentId !== "" &&
+              String(i.parentId) === String(parentId)
+          );
+    children = children.filter(c => !visited.has(String(c.id)));
     children.sort((a,b) => {
       const orderA = typeof a.order === 'number' ? a.order : (parseInt(a.order, 10) || 0);
       const orderB = typeof b.order === 'number' ? b.order : (parseInt(b.order, 10) || 0);
@@ -22726,6 +22748,8 @@ function AdminTeam({ mob, C, setC, auth }) {
     });
     
     if(children.length === 0) return null;
+    const nextVisited = new Set(visited);
+    children.forEach(c => nextVisited.add(String(c.id)));
 
     const chunkArrayWithPattern = (arr, defaultSize, patternStr) => {
       if (!patternStr || !patternStr.trim()) {
@@ -22923,7 +22947,7 @@ function AdminTeam({ mob, C, setC, auth }) {
 
                         {/* Recursively render children under this node */}
                         <div style={{marginTop: mob?12:20, display:"flex", justifyContent:"center", width:"100%"}}>
-                          {renderTree(node.id)}
+                          {renderTree(node.id, nextVisited)}
                         </div>
                       </div>
                     );
@@ -23084,7 +23108,7 @@ function AdminTeam({ mob, C, setC, auth }) {
 
             {/* Recursively render children */}
             <div style={{marginTop: 20}}>
-              {renderTree(node.id)}
+              {renderTree(node.id, nextVisited)}
             </div>
           </div>
         ))}
@@ -23512,7 +23536,7 @@ function AdminTeam({ mob, C, setC, auth }) {
               </label>
             </div>
           </div>
-          {filteredAdminItems.filter(i => i.parentId === null).length === 0 ? (
+          {adminHierarchyRoots.length === 0 ? (
             <div style={{textAlign:"center", padding: 60}}>
               <div style={{fontSize:"3rem", marginBottom:16}}>🌳</div>
               <h3 style={{color:"var(--dt)", marginBottom:16}}>Org Chart is Empty for {activeCommittee}</h3>
