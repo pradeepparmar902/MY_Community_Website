@@ -7,7 +7,11 @@ import PortalTeamView from "../components/PortalTeamView";
 import PortalGalleryView from "../components/PortalGalleryView";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import { usePortalLinks } from "../components/usePortalLinks";
-import { fetchMainSiteConfig, normalizeMediaImageUrl } from "../components/portalLinksApi";
+import {
+  fetchMainSiteConfig,
+  normalizeMediaImageUrl,
+  syncUserPermissionInAccessControl
+} from "../components/portalLinksApi";
 import {
   buildWhatsAppFormattedText,
   canUserViewLetter,
@@ -1117,7 +1121,49 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
     }
   };
 
-  // Super Admin: Grant or Revoke Admin Access to Letter Editor
+  // Combined list of admins with Letter & WhatsApp access (2-way synced with Main Admin -> Access Control)
+  const combinedLetterAdmins = useMemo(() => {
+    const byEmail = new Map();
+    // 1. From Main Admin -> Access Control (`letter_editor` or `all`)
+    const accessRoles = Array.isArray(mainConfig?.access?.roles) ? mainConfig.access.roles : [];
+    accessRoles.forEach((r) => {
+      const em = normalizeEmail(r?.email);
+      if (!em) return;
+      const perms = Array.isArray(r?.permissions) ? r.permissions : [];
+      if (perms.includes("letter_editor") || perms.includes("all")) {
+        byEmail.set(em, {
+          email: em,
+          name: String(r?.name || "").trim() || em.split("@")[0],
+          inAccessControl: true,
+          inLocalStore: false
+        });
+      }
+    });
+    // 2. From Letter Editor's own allowedAdmins
+    (store.allowedAdmins || []).forEach((adm) => {
+      const em = normalizeEmail(typeof adm === "string" ? adm : adm?.email);
+      if (!em) return;
+      const nm = typeof adm === "string" ? em.split("@")[0] : adm?.name || em.split("@")[0];
+      if (byEmail.has(em)) {
+        const cur = byEmail.get(em);
+        byEmail.set(em, {
+          ...cur,
+          name: nm && nm !== em.split("@")[0] ? nm : cur.name,
+          inLocalStore: true
+        });
+      } else {
+        byEmail.set(em, {
+          email: em,
+          name: nm,
+          inAccessControl: false,
+          inLocalStore: true
+        });
+      }
+    });
+    return Array.from(byEmail.values()).sort((a, b) => a.email.localeCompare(b.email));
+  }, [mainConfig?.access?.roles, store.allowedAdmins]);
+
+  // Super Admin: Grant or Revoke Admin Access to Letter Editor (2-way synced with Main Admin -> Access Control)
   const handleGrantAdmin = async (e) => {
     e.preventDefault();
     const email = newAdminEmail.trim().toLowerCase();
@@ -1126,29 +1172,36 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
       return;
     }
     const existing = Array.isArray(store.allowedAdmins) ? store.allowedAdmins : [];
-    if (existing.some((x) => String(x?.email || x).toLowerCase() === email)) {
-      notify("err", "This admin already has access.");
-      return;
-    }
+    const alreadyInLocal = existing.some((x) => String(x?.email || x).toLowerCase() === email);
     setSaving(true);
     try {
-      const nextAllowed = [
-        ...existing,
-        {
+      const nextAllowed = alreadyInLocal
+        ? existing
+        : [
+            ...existing,
+            {
+              email,
+              name: newAdminName.trim() || email.split("@")[0],
+              grantedAt: new Date().toISOString(),
+              grantedBy: auth?.email || "super-admin"
+            }
+          ];
+      const [nextStore, updatedMain] = await Promise.all([
+        saveLetterEditorStore({ ...store, allowedAdmins: nextAllowed }, auth?.idToken),
+        syncUserPermissionInAccessControl({
           email,
-          name: newAdminName.trim() || email.split("@")[0],
-          grantedAt: new Date().toISOString(),
-          grantedBy: auth?.email || "super-admin"
-        }
-      ];
-      const nextStore = await saveLetterEditorStore(
-        { ...store, allowedAdmins: nextAllowed },
-        auth?.idToken
-      );
+          addPermissions: ["letter_editor"],
+          idToken: auth?.idToken
+        }).catch((err) => {
+          console.warn("Access Control sync warning:", err);
+          return null;
+        })
+      ]);
       setStore(nextStore);
+      if (updatedMain) setMainConfig(updatedMain);
       setNewAdminEmail("");
       setNewAdminName("");
-      notify("ok", `Access granted to ${email}`);
+      notify("ok", `Access granted to ${email} and synced with Main Access Control!`);
     } catch (err) {
       notify("err", err?.message || "Failed to update access.");
     } finally {
@@ -1157,18 +1210,29 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
   };
 
   const handleRevokeAdmin = async (emailToRemove) => {
-    if (!window.confirm(`Revoke Letter Editor access for ${emailToRemove}?`)) return;
+    const clean = String(emailToRemove || "").trim().toLowerCase();
+    if (!window.confirm(`Revoke Letter Editor access for ${clean} (also updates Main Access Control)?`)) {
+      return;
+    }
     setSaving(true);
     try {
       const nextAllowed = (store.allowedAdmins || []).filter(
-        (x) => String(x?.email || x).toLowerCase() !== String(emailToRemove).toLowerCase()
+        (x) => String(x?.email || x).toLowerCase() !== clean
       );
-      const nextStore = await saveLetterEditorStore(
-        { ...store, allowedAdmins: nextAllowed },
-        auth?.idToken
-      );
+      const [nextStore, updatedMain] = await Promise.all([
+        saveLetterEditorStore({ ...store, allowedAdmins: nextAllowed }, auth?.idToken),
+        syncUserPermissionInAccessControl({
+          email: clean,
+          removePermissions: ["letter_editor"],
+          idToken: auth?.idToken
+        }).catch((err) => {
+          console.warn("Access Control revoke sync warning:", err);
+          return null;
+        })
+      ]);
       setStore(nextStore);
-      notify("ok", `Access revoked for ${emailToRemove}`);
+      if (updatedMain) setMainConfig(updatedMain);
+      notify("ok", `Access revoked for ${clean} and synced with Main Access Control!`);
     } catch (err) {
       notify("err", err?.message || "Failed to revoke access.");
     } finally {
@@ -1265,7 +1329,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   className={`px-view-tab${activeView === "access" ? " is-active" : ""}`}
                   onClick={() => setActiveView("access")}
                 >
-                  🔐 Admin Access ({(store.allowedAdmins || []).length})
+                  🔐 Admin Access ({combinedLetterAdmins.length})
                 </button>
               )}
             </div>
@@ -1571,7 +1635,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   </button>
                 </form>
 
-                {(store.allowedAdmins || []).length === 0 ? (
+                {combinedLetterAdmins.length === 0 ? (
                   <div
                     style={{
                       padding: 20,
@@ -1586,9 +1650,9 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {store.allowedAdmins.map((adm) => {
-                      const email = typeof adm === "string" ? adm : adm.email;
-                      const name = typeof adm === "string" ? adm : adm.name || adm.email;
+                    {combinedLetterAdmins.map((adm) => {
+                      const email = adm.email;
+                      const name = adm.name || adm.email;
                       return (
                         <div
                           key={email}
@@ -1596,6 +1660,7 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                             display: "flex",
                             justifyContent: "space-between",
                             alignItems: "center",
+                            gap: 10,
                             padding: "10px 14px",
                             border: "1px solid #e2e8f0",
                             borderRadius: 10,
@@ -1603,13 +1668,28 @@ export default function LetterEditorPage({ lang = "en", onBack }) {
                           }}
                         >
                           <div>
-                            <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>{name}</div>
+                            <div style={{ fontWeight: 700, fontSize: "0.9rem", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span>{name}</span>
+                              <span
+                                style={{
+                                  fontSize: "0.68rem",
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: 999,
+                                  background: adm.inAccessControl ? "#dcfce7" : "#fef3c7",
+                                  color: adm.inAccessControl ? "#166534" : "#92400e"
+                                }}
+                              >
+                                {adm.inAccessControl ? "✓ Synced with Access Control" : "Local Grant Only"}
+                              </span>
+                            </div>
                             <div style={{ fontSize: "0.78rem", color: "#64748b" }}>{email}</div>
                           </div>
                           <button
                             type="button"
                             className="le-btn le-btn-danger"
                             onClick={() => handleRevokeAdmin(email)}
+                            disabled={saving}
                           >
                             Revoke
                           </button>

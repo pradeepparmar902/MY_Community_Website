@@ -285,3 +285,82 @@ export async function savePortalLinkConfig(portalId, linkConfig, idToken) {
 
   return updatedMain;
 }
+
+// 2-way sync helper: grant or revoke specific permission(s) for an email in Main Admin -> Access Control (`access.roles`)
+export async function syncUserPermissionInAccessControl({
+  email,
+  addPermissions = [],
+  removePermissions = [],
+  idToken
+}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) return null;
+  if (!idToken) return null;
+
+  const latest = await fetchMainSiteConfig();
+  const prevRoles = Array.isArray(latest?.access?.roles) ? latest.access.roles : [];
+  const toAdd = Array.isArray(addPermissions) ? addPermissions.filter(Boolean) : [];
+  const toRemoveSet = new Set(Array.isArray(removePermissions) ? removePermissions.filter(Boolean) : []);
+
+  let found = false;
+  let nextRoles = prevRoles.map((r) => {
+    if (String(r?.email || "").trim().toLowerCase() !== cleanEmail) return r;
+    found = true;
+    const currentPerms = Array.isArray(r.permissions) ? r.permissions : [];
+    const filtered = currentPerms.filter((p) => !toRemoveSet.has(p));
+    const merged = Array.from(new Set([...filtered, ...toAdd]));
+    return { ...r, email: cleanEmail, permissions: merged };
+  });
+
+  if (!found && toAdd.length > 0) {
+    nextRoles = [...nextRoles, { email: cleanEmail, permissions: Array.from(new Set(toAdd)) }];
+  }
+
+  const updatedMain = {
+    ...latest,
+    access: {
+      ...(latest.access || {}),
+      roles: nextRoles
+    }
+  };
+
+  const res = await fetch(
+    `${API_BASE()}/content/main?updateMask.fieldPaths=data&updateMask.fieldPaths=savedAt`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(updatedMain) },
+          savedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    }
+  );
+
+  if (!res.ok) {
+    let msg = `Access Control sync failed (HTTP ${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error?.message) msg = errJson.error.message;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+
+  if (typeof window !== "undefined") {
+    window.__MMP_ACCESS_ROLES__ = nextRoles;
+    try {
+      localStorage.setItem("trustAccessRoles", JSON.stringify(nextRoles));
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event("storage"));
+  }
+
+  return updatedMain;
+}

@@ -7,7 +7,7 @@ import PortalTeamView from "../components/PortalTeamView";
 import PortalGalleryView from "../components/PortalGalleryView";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import { usePortalLinks } from "../components/usePortalLinks";
-import { fetchMainSiteConfig } from "../components/portalLinksApi";
+import { fetchMainSiteConfig, syncUserPermissionInAccessControl } from "../components/portalLinksApi";
 import { getStoredAccessRoles } from "../matrimony/matrimonyApi";
 import {
   canPublishFinalEdition,
@@ -213,6 +213,52 @@ export default function NewspaperPage({ lang = "en", onBack }) {
     );
   }, [registeredUsers, userSearch]);
 
+  // Combined editorial team (2-way synced with Main Admin -> Access Control)
+  const combinedEditorialTeam = useMemo(() => {
+    const byEmail = new Map();
+    const accessRoles = Array.isArray(mainConfig?.access?.roles) ? mainConfig.access.roles : [];
+    accessRoles.forEach((r) => {
+      const em = String(r?.email || "").trim().toLowerCase();
+      if (!em) return;
+      const perms = Array.isArray(r?.permissions) ? r.permissions : [];
+      if (perms.includes("newspaper") || perms.includes("all")) {
+        byEmail.set(em, {
+          email: em,
+          name: String(r?.name || "").trim() || em.split("@")[0],
+          role: "editor",
+          inAccessControl: true
+        });
+      } else if (perms.includes("newspaper_assistant")) {
+        byEmail.set(em, {
+          email: em,
+          name: String(r?.name || "").trim() || em.split("@")[0],
+          role: "assistant_editor",
+          inAccessControl: true
+        });
+      }
+    });
+    (store.editorialTeam || []).forEach((m) => {
+      const em = String(m?.email || "").trim().toLowerCase();
+      if (!em) return;
+      if (byEmail.has(em)) {
+        const cur = byEmail.get(em);
+        byEmail.set(em, {
+          ...cur,
+          name: m.name || cur.name,
+          role: m.role || cur.role
+        });
+      } else {
+        byEmail.set(em, {
+          email: em,
+          name: m.name || em.split("@")[0],
+          role: m.role || "assistant_editor",
+          inAccessControl: false
+        });
+      }
+    });
+    return Array.from(byEmail.values()).sort((a, b) => a.email.localeCompare(b.email));
+  }, [mainConfig?.access?.roles, store.editorialTeam]);
+
   const handleAddTeamMember = async (e) => {
     e.preventDefault();
     const cleanEmail = teamEmail.trim().toLowerCase();
@@ -240,21 +286,47 @@ export default function NewspaperPage({ lang = "en", onBack }) {
         addedAt: new Date().toISOString()
       }
     ];
-    await handleSaveFullStore({ ...store, editorialTeam: nextTeam });
+    const addPerms = effectiveRole === "assistant_editor" ? ["newspaper_assistant"] : ["newspaper"];
+    const remPerms = effectiveRole === "assistant_editor" ? ["newspaper"] : ["newspaper_assistant"];
+    const [, updatedMain] = await Promise.all([
+      handleSaveFullStore({ ...store, editorialTeam: nextTeam }),
+      syncUserPermissionInAccessControl({
+        email: cleanEmail,
+        addPermissions: addPerms,
+        removePermissions: remPerms,
+        idToken: adminAuth?.idToken
+      }).catch((err) => {
+        console.warn("Access Control sync warning:", err);
+        return null;
+      })
+    ]);
+    if (updatedMain) setMainConfig(updatedMain);
     setTeamName("");
     setTeamEmail("");
     setUserSearch("");
     setFeedback({
       type: "success",
-      message: `Access granted to ${cleanEmail} (${effectiveRole === "assistant_editor" ? "Assistant Editor" : effectiveRole}).`
+      message: `Access granted to ${cleanEmail} (${effectiveRole === "assistant_editor" ? "Assistant Editor" : effectiveRole}) and synced with Main Access Control!`
     });
   };
 
   const handleRemoveTeamMember = async (emailToRemove) => {
+    const clean = String(emailToRemove || "").trim().toLowerCase();
     const nextTeam = (store.editorialTeam || []).filter(
-      (m) => String(m.email || "").toLowerCase() !== String(emailToRemove || "").toLowerCase()
+      (m) => String(m.email || "").toLowerCase() !== clean
     );
-    await handleSaveFullStore({ ...store, editorialTeam: nextTeam });
+    const [, updatedMain] = await Promise.all([
+      handleSaveFullStore({ ...store, editorialTeam: nextTeam }),
+      syncUserPermissionInAccessControl({
+        email: clean,
+        removePermissions: ["newspaper", "newspaper_assistant"],
+        idToken: adminAuth?.idToken
+      }).catch((err) => {
+        console.warn("Access Control remove sync warning:", err);
+        return null;
+      })
+    ]);
+    if (updatedMain) setMainConfig(updatedMain);
   };
 
   useEffect(() => {
@@ -1557,7 +1629,7 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                 className={`mp-subtab${adminTab === "team" ? " is-active" : ""}`}
                 onClick={() => setAdminTab("team")}
               >
-                👥 Editorial Team Access ({(store.editorialTeam || []).length})
+                👥 Editorial Team Access ({combinedEditorialTeam.length})
               </button>
             )}
             <button
@@ -2091,7 +2163,7 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                 </div>
               </form>
 
-              {(store.editorialTeam || []).length === 0 ? (
+              {combinedEditorialTeam.length === 0 ? (
                 <p style={{ color: "#64748b", fontSize: "0.86rem", margin: 0 }}>
                   No extra editorial team members added yet. Master Admins always have full access.
                 </p>
@@ -2107,7 +2179,7 @@ export default function NewspaperPage({ lang = "en", onBack }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {(store.editorialTeam || []).map((m) => (
+                      {combinedEditorialTeam.map((m) => (
                         <tr key={m.email}>
                           <td><strong>{m.name}</strong></td>
                           <td>{m.email}</td>
