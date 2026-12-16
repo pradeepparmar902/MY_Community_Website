@@ -7396,7 +7396,19 @@ function Gallery({ C }) {
           ))}
         </div>
 
-        {/* ── 5 TO 6 CARDS PER ROW PUBLIC GRID ── */}
+        {/* ── 5 TO 6 CARDS PER ROW PUBLIC GRID (4-row max height, scrollable beyond 4 rows like Our Team) ── */}
+        <div
+          style={{
+            overflowY: "auto",
+            maxHeight: w < 640 ? "560px" : "680px",
+            padding: w < 640 ? "12px" : "18px",
+            background: "white",
+            borderRadius: 20,
+            border: "1px solid var(--bd)",
+            boxShadow: "inset 0 4px 24px rgba(0,0,0,0.03)",
+            WebkitOverflowScrolling: "touch"
+          }}
+        >
         <div style={{
           display: "grid",
           gridTemplateColumns: w < 480
@@ -7493,6 +7505,7 @@ function Gallery({ C }) {
               </div>
             );
           })}
+        </div>
         </div>
       </div>
     </section>
