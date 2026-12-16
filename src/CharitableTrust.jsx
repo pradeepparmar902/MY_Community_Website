@@ -6449,6 +6449,7 @@ function Achievements({ C, lang }) {
 export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLabel = "" }) {
   const [activeMember, setActiveMember] = useState(null);
   const [fullScreenMode, setFullScreenMode] = useState(null);
+  const [workspacesOpen, setWorkspacesOpen] = useState(true);
   
   const defaultCommittees = [
     "Central Working Committee (CWC)",
@@ -6869,15 +6870,37 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
 
         {/* Main Content Layout: Left Sidebar (Extreme Left) + Right Hierarchy/Members Panel */}
         <div style={{display: mob ? "block" : "flex", gap: 16, alignItems: "flex-start", marginTop: 20}}>
-          {/* Left Side Panel (Committees / Workspaces) — hidden when locked to a single portal committee */}
-          {!forcedCommittee && (
+          {/* Left Side Panel (Committees / Workspaces) — collapsible on desktop, hidden when locked to a single portal committee */}
+          {!forcedCommittee && (mob || workspacesOpen) && (
           <div style={{
             width: mob ? "100%" : 230, flexShrink: 0, background: "white",
             borderRadius: 18, padding: mob ? 14 : 14, border: "1px solid var(--bd)",
             boxShadow: "0 6px 24px rgba(0,0,0,0.04)", marginBottom: mob ? 20 : 0
           }}>
-            <div style={{fontSize: ".75rem", fontWeight: 700, color: "var(--sf)", textTransform: "uppercase", letterSpacing: 1.5, marginBottom: 14, paddingLeft: 4}}>
-              Committees & Workspaces
+            <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, marginBottom: 14, paddingLeft: 4}}>
+              <div style={{fontSize: ".72rem", fontWeight: 700, color: "var(--sf)", textTransform: "uppercase", letterSpacing: 1.2}}>
+                Committees & Workspaces
+              </div>
+              {!mob && (
+                <button
+                  type="button"
+                  onClick={() => setWorkspacesOpen(false)}
+                  title="Collapse Workspaces panel for wider hierarchy view"
+                  style={{
+                    background: "#FFF6EE",
+                    border: "1px solid rgba(232,101,10,0.28)",
+                    color: "var(--sf)",
+                    borderRadius: 8,
+                    padding: "3px 8px",
+                    fontSize: ".7rem",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    flexShrink: 0
+                  }}
+                >
+                  « Hide
+                </button>
+              )}
             </div>
             {mob ? (
               <div style={{width: "100%"}}>
@@ -6980,6 +7003,31 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
                 boxShadow: searchTerm ? "0 8px 24px rgba(232,101,10,0.15)" : "0 2px 10px rgba(0,0,0,0.03)",
                 flexWrap: mob ? "wrap" : "nowrap"
               }}>
+                {/* Expand Workspaces button when left panel is collapsed */}
+                {!forcedCommittee && !mob && !workspacesOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setWorkspacesOpen(true)}
+                    title="Show Committees & Workspaces panel"
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 10,
+                      border: "1px solid var(--sf)",
+                      background: "var(--sf)",
+                      color: "white",
+                      fontWeight: 700,
+                      fontSize: ".78rem",
+                      cursor: "pointer",
+                      flexShrink: 0,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5
+                    }}
+                  >
+                    🏛️ Workspaces »
+                  </button>
+                )}
+
                 {/* Search Scope Toggle (only shown on main multi-committee view) */}
                 {!forcedCommittee && (
                 <select
