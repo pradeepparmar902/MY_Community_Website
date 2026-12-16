@@ -21853,10 +21853,41 @@ function AdminTeam({ mob, C, setC, auth }) {
     try {
       const url = await fbUploadPhoto(file, auth.idToken, "team");
       updateActiveNode("image", url);
+
+      // Also save this directly uploaded photo into Central Media Library (`team_profile`)
+      try {
+        const assetId = `media_team_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const memberLabel = String(activeNode?.name || "").trim();
+        const baseFileName = String(file.name || "team_photo").replace(/\.[^/.]+$/, "");
+        const assetName = memberLabel ? `${memberLabel} (Team)` : baseFileName;
+        const existingLib = Array.isArray(C?.mediaLibrary) ? C.mediaLibrary : [];
+        const alreadyExists = existingLib.some((m) => m?.url === url);
+        if (!alreadyExists) {
+          const assetDoc = {
+            id: assetId,
+            name: assetName,
+            category: "team_profile",
+            url,
+            fileSize: file.size ? `${Math.max(1, Math.round(file.size / 1024))} KB` : "",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          const updatedC = { ...C, mediaLibrary: [assetDoc, ...existingLib] };
+          if (typeof window !== "undefined") {
+            window.__MMP_MEDIA_CACHE__ = window.__MMP_MEDIA_CACHE__ || {};
+            window.__MMP_MEDIA_CACHE__[assetId] = url;
+          }
+          setC(updatedC);
+          await fbSave(updatedC, auth.idToken);
+        }
+      } catch (libErr) {
+        console.warn("Could not mirror team photo to Media Library:", libErr);
+      }
     } catch (err) {
       alert("Upload failed: " + err.message);
     } finally {
       setUploadingImage(false);
+      if (e.target) e.target.value = "";
     }
   };
 
@@ -23660,23 +23691,23 @@ function AdminTeam({ mob, C, setC, auth }) {
                 </div>
 
                 <div style={{display:"flex",gap:16,marginBottom:20}}>
-                  <div style={{width:80,height:80,borderRadius:"50%",background:"#f5f5f5",overflow:"hidden",position:"relative",flexShrink:0}}>
-                    {activeNode.image ? <img src={resolveMediaUrl(activeNode.image, C)} style={{width:"100%",height:"100%",objectFit:"cover"}}/> : <div style={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"2rem"}}>👤</div>}
+                  <div style={{width:80,height:80,borderRadius:"50%",background:"#f5f5f5",overflow:"hidden",position:"relative",flexShrink:0,border:"1px solid #e5e7eb"}}>
+                    {activeNode.image ? <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(activeNode.image, C))} style={{width:"100%",height:"100%",objectFit:"cover"}}/> : <div style={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"2rem"}}>👤</div>}
                   </div>
                   <div style={{flex:1, minWidth:0}}>
-                    <label style={{display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:".75rem",fontWeight:700,color:"var(--mu)",marginBottom:4}}>
+                    <label style={{display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:".75rem",fontWeight:700,color:"var(--mu)",marginBottom:4,flexWrap:"wrap",gap:6}}>
                       <span>PHOTO URL</span>
-                      <div style={{display:"flex",alignItems:"center",gap:8}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                         <button
                           type="button"
                           onClick={() => setShowTeamMediaModal(true)}
-                          style={{background:"#CCFBF1",border:"1px solid #14B8A6",color:"#0F766E",borderRadius:4,padding:"2px 7px",fontSize:".68rem",fontWeight:800,cursor:"pointer"}}
-                          title="Pick photo from Central Media Folder"
+                          style={{background:"#CCFBF1",border:"1px solid #14B8A6",color:"#0F766E",borderRadius:6,padding:"3px 9px",fontSize:".72rem",fontWeight:800,cursor:"pointer"}}
+                          title="Pick photo from Central Media Library"
                         >
-                          📁 Media Folder
+                          📁 Media Library
                         </button>
-                        <label style={{cursor:"pointer",color:"var(--dt)",textDecoration:"underline",fontWeight:700}}>
-                          {uploadingImage ? "Uploading..." : "Click to Upload Photo"}
+                        <label style={{cursor:"pointer",background:"#EFF6FF",border:"1px solid #93C5FD",color:"#1D4ED8",borderRadius:6,padding:"3px 9px",fontSize:".72rem",fontWeight:800}}>
+                          {uploadingImage ? "⏳ Uploading..." : "📤 Direct Upload"}
                           <input type="file" style={{display:"none"}} accept="image/*" onChange={handlePhotoUpload} disabled={uploadingImage}/>
                         </label>
                       </div>
@@ -23787,6 +23818,31 @@ function AdminTeam({ mob, C, setC, auth }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showTeamMediaModal && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 10050 }}>
+          <MediaLibraryModal
+            isOpen={showTeamMediaModal}
+            C={C}
+            setC={setC}
+            auth={auth}
+            targetCategory="team_profile"
+            onClose={() => setShowTeamMediaModal(false)}
+            onSelect={(asset) => {
+              if (asset) {
+                const chosen =
+                  asset.url && asset.url.startsWith("http")
+                    ? asset.url
+                    : asset.id
+                      ? `media://${asset.id}`
+                      : asset.url || "";
+                if (chosen) updateActiveNode("image", chosen);
+              }
+              setShowTeamMediaModal(false);
+            }}
+          />
         </div>
       )}
 
