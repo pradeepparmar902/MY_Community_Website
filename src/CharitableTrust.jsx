@@ -6695,7 +6695,7 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
                       }} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-3px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"} onClick={() => openModal(node)}>
                         <div style={{width:mob?76:96, height:mob?76:96, margin:"0 auto 7px", borderRadius:"50%", overflow:"hidden", border:"2.5px solid rgba(232,101,10,0.28)", background:"#f1f5f9", boxShadow:"0 3px 10px rgba(0,0,0,0.08)"}}>
                           {node.image ? (
-                            <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"top center"}}/>
+                            <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"center"}}/>
                           ) : (
                             <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:mob?"2rem":"2.5rem"}}>👤</div>
                           )}
@@ -6787,7 +6787,7 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
               }} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-3px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"} onClick={() => openModal(node)}>
                 <div style={{width:mob?76:100, height:mob?76:100, margin:"0 auto 7px", borderRadius:"50%", overflow:"hidden", border:"2.5px solid rgba(232,101,10,0.28)", background:"#f1f5f9", boxShadow:"0 3px 10px rgba(0,0,0,0.08)"}}>
                   {node.image ? (
-                    <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"top center"}}/>
+                    <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"center"}}/>
                   ) : (
                     <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:mob?"2rem":"2.5rem"}}>👤</div>
                   )}
@@ -6856,8 +6856,8 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
   );
 
   return (
-    <section id="team" style={{padding:mob?"16px 16px":"20px 32px",background:"#F9FBFD",position:"relative",overflow:"hidden"}}>
-      <div style={{maxWidth:forcedCommittee?1280:1200,margin:"0 auto",position:"relative",zIndex:2}}>
+    <section id="team" style={{padding:mob?"16px 12px":"20px 14px",background:"#F9FBFD",position:"relative",overflow:"hidden"}}>
+      <div style={{maxWidth:forcedCommittee?1440:"100%",margin:"0 auto",position:"relative",zIndex:2}}>
         <div style={{textAlign:"center",marginBottom:mob?16:20}}>
           <span style={{color:"var(--sf)",fontWeight:600,fontSize:".8rem",letterSpacing:2,textTransform:"uppercase"}}>
             {portalLabel ? `${portalLabel} • Leadership` : "Leadership"}
@@ -6867,14 +6867,14 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
           </h2>
         </div>
 
-        {/* Main Content Layout: Left Sidebar + Right Hierarchy/Members Panel */}
-        <div style={{display: mob ? "block" : "flex", gap: 28, alignItems: "flex-start", marginTop: 24}}>
+        {/* Main Content Layout: Left Sidebar (Extreme Left) + Right Hierarchy/Members Panel */}
+        <div style={{display: mob ? "block" : "flex", gap: 16, alignItems: "flex-start", marginTop: 20}}>
           {/* Left Side Panel (Committees / Workspaces) — hidden when locked to a single portal committee */}
           {!forcedCommittee && (
           <div style={{
-            width: mob ? "100%" : 320, flexShrink: 0, background: "white",
-            borderRadius: 24, padding: mob ? 16 : 20, border: "1px solid var(--bd)",
-            boxShadow: "0 8px 30px rgba(0,0,0,0.04)", marginBottom: mob ? 24 : 0
+            width: mob ? "100%" : 230, flexShrink: 0, background: "white",
+            borderRadius: 18, padding: mob ? 14 : 14, border: "1px solid var(--bd)",
+            boxShadow: "0 6px 24px rgba(0,0,0,0.04)", marginBottom: mob ? 20 : 0
           }}>
             <div style={{fontSize: ".75rem", fontWeight: 700, color: "var(--sf)", textTransform: "uppercase", letterSpacing: 1.5, marginBottom: 14, paddingLeft: 4}}>
               Committees & Workspaces
