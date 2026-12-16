@@ -6689,19 +6689,19 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
                       )}
 
                       <div className="gi" style={{
-                        background:"white", padding: mob?"10px 8px":10, borderRadius: 14, borderTop: "3px solid var(--sf)", 
-                        width: mob?"calc(50% - 6px)":140, maxWidth: mob?160:140, minWidth: mob?130:140, boxSizing:"border-box", textAlign:"center", boxShadow:"0 6px 20px rgba(0,0,0,0.06)",
+                        background:"white", padding: mob?"8px 6px":"10px 8px", borderRadius: 14, borderTop: "3px solid var(--sf)", 
+                        width: mob?"calc(50% - 6px)":154, maxWidth: mob?168:154, minWidth: mob?134:154, boxSizing:"border-box", textAlign:"center", boxShadow:"0 6px 20px rgba(0,0,0,0.06)",
                         transition:"transform .3s", position:"relative", zIndex:2, cursor:"pointer"
                       }} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-3px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"} onClick={() => openModal(node)}>
-                        <div style={{width:mob?40:50, height:mob?40:50, margin:"0 auto 8px", borderRadius:"50%", overflow:"hidden", border:"2px solid #f0f0f0", background:"#eee"}}>
+                        <div style={{width:mob?76:96, height:mob?76:96, margin:"0 auto 7px", borderRadius:"50%", overflow:"hidden", border:"2.5px solid rgba(232,101,10,0.28)", background:"#f1f5f9", boxShadow:"0 3px 10px rgba(0,0,0,0.08)"}}>
                           {node.image ? (
-                            <img src={resolveMediaUrl(node.image, C)} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover"}}/>
+                            <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"top center"}}/>
                           ) : (
-                            <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.5rem"}}>👤</div>
+                            <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:mob?"2rem":"2.5rem"}}>👤</div>
                           )}
                         </div>
-                        <h4 style={{fontFamily:"'Playfair Display',serif", color:"var(--dt)", margin:"0 0 2px 0", fontSize:mob?".75rem":".85rem", fontWeight:700}}>{node.name}</h4>
-                        <div style={{fontSize:mob?".6rem":".65rem", color:"var(--sf)", fontWeight:600, textTransform:"uppercase", letterSpacing:1}}>{node.position}</div>
+                        <h4 style={{fontFamily:"'Playfair Display',serif", color:"var(--dt)", margin:"0 0 2px 0", fontSize:mob?".72rem":".8rem", fontWeight:700, lineHeight:1.2}}>{node.name}</h4>
+                        <div style={{fontSize:mob?".56rem":".62rem", color:"var(--sf)", fontWeight:600, textTransform:"uppercase", letterSpacing:0.4, lineHeight:1.25}}>{node.position}</div>
                         {activeCommittee === "All" && node.committee && (
                           <div style={{fontSize:".55rem", background:"#F0F4FF", color:"var(--dt)", borderRadius:8, padding:"1px 4px", marginTop:4, display:"inline-block", fontWeight:600}}>{node.committee}</div>
                         )}
@@ -6781,19 +6781,19 @@ export function Team({ C, lang, forcedCommittee = "", customTitle = "", portalLa
               
               {/* Card */}
               <div className="gi" style={{
-                background:"white", padding: mob?"10px 4px":10, borderRadius: 14, borderTop: "3px solid var(--sf)", 
-                width: "100%", minWidth: 0, boxSizing:"border-box", textAlign:"center", boxShadow:"0 6px 20px rgba(0,0,0,0.06)",
+                background:"white", padding: mob?"8px 6px":"10px 10px", borderRadius: 14, borderTop: "3px solid var(--sf)", 
+                width: "100%", maxWidth: mob ? 172 : 178, minWidth: 0, boxSizing:"border-box", textAlign:"center", boxShadow:"0 6px 20px rgba(0,0,0,0.06)",
                 transition:"transform .3s", position:"relative", zIndex:2, cursor:"pointer"
               }} onMouseEnter={e=>e.currentTarget.style.transform="translateY(-3px)"} onMouseLeave={e=>e.currentTarget.style.transform="none"} onClick={() => openModal(node)}>
-                <div style={{width:mob?40:50, height:mob?40:50, margin:"0 auto 8px", borderRadius:"50%", overflow:"hidden", border:"2px solid #f0f0f0", background:"#eee"}}>
+                <div style={{width:mob?76:100, height:mob?76:100, margin:"0 auto 7px", borderRadius:"50%", overflow:"hidden", border:"2.5px solid rgba(232,101,10,0.28)", background:"#f1f5f9", boxShadow:"0 3px 10px rgba(0,0,0,0.08)"}}>
                   {node.image ? (
-                    <img src={resolveMediaUrl(node.image, C)} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover"}}/>
+                    <img src={normalizeGoogleDriveImageUrls(resolveMediaUrl(node.image, C))} alt={node.name} style={{width:"100%", height:"100%", objectFit:"cover", objectPosition:"top center"}}/>
                   ) : (
-                    <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.5rem"}}>👤</div>
+                    <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:mob?"2rem":"2.5rem"}}>👤</div>
                   )}
                 </div>
-                <h4 style={{fontFamily:"'Playfair Display',serif", color:"var(--dt)", margin:"0 0 2px 0", fontSize:mob?".75rem":".85rem", fontWeight:700}}>{node.name}</h4>
-                <div style={{fontSize:mob?".6rem":".65rem", color:"var(--sf)", fontWeight:600, textTransform:"uppercase", letterSpacing:1}}>{node.position}</div>
+                <h4 style={{fontFamily:"'Playfair Display',serif", color:"var(--dt)", margin:"0 0 2px 0", fontSize:mob?".72rem":".82rem", fontWeight:700, lineHeight:1.2}}>{node.name}</h4>
+                <div style={{fontSize:mob?".56rem":".62rem", color:"var(--sf)", fontWeight:600, textTransform:"uppercase", letterSpacing:0.4, lineHeight:1.25}}>{node.position}</div>
                 {activeCommittee === "All" && node.committee && (
                   <div style={{fontSize:".55rem", background:"#F0F4FF", color:"var(--dt)", borderRadius:8, padding:"1px 4px", marginTop:4, display:"inline-block", fontWeight:600}}>{node.committee}</div>
                 )}
