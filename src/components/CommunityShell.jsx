@@ -8,7 +8,41 @@ import {
   signInLetterEditorAdmin,
   signOutLetterEditorAdmin
 } from '../letter-editor/letterEditorApi'
+import { getStoredAccessRoles, isMasterAdminEmail } from '../matrimony/matrimonyApi'
+import { fetchMainSiteConfig } from './portalLinksApi'
+import { loadDynamicPagesStore } from '../page-builder/pageBuilderApi'
 import './CommunityShell.css'
+
+const DYNAMIC_BUILDER_PERM_KEYS = new Set([
+  'page_builder',
+  'all',
+  'education',
+  'samuh_lagan',
+  'babasaheb',
+  'about_meghwal'
+])
+
+const getUserPermsForAuth = (auth, rolesOverride = null) => {
+  if (!auth?.idToken || !auth?.email) return { isMaster: false, perms: [] }
+  const email = String(auth.email).trim().toLowerCase()
+  if (isMasterAdminEmail(email)) return { isMaster: true, perms: ['all'] }
+  const roles = Array.isArray(rolesOverride) ? rolesOverride : getStoredAccessRoles()
+  const match = (roles || []).find(
+    (r) => String(r?.email || '').trim().toLowerCase() === email
+  )
+  return {
+    isMaster: false,
+    perms: Array.isArray(match?.permissions) ? match.permissions : []
+  }
+}
+
+const canUserSeePageBuilderMenu = (auth, rolesOverride = null) => {
+  const { isMaster, perms } = getUserPermsForAuth(auth, rolesOverride)
+  if (isMaster) return true
+  return perms.some(
+    (p) => DYNAMIC_BUILDER_PERM_KEYS.has(p) || String(p || '').startsWith('dynpage_')
+  )
+}
 
 const isDirectReaderDeepLink = () => {
   if (typeof window === 'undefined') return false
@@ -25,6 +59,11 @@ export default function CommunityShell({
   children
 }) {
   const [canViewAdminPortals, setCanViewAdminPortals] = useState(() => canSeeLetterEditorMenu())
+  const [canViewPageBuilder, setCanViewPageBuilder] = useState(() =>
+    canUserSeePageBuilderMenu(getLetterEditorAuth())
+  )
+  const [cloudRoles, setCloudRoles] = useState(null)
+  const [, setDynPagesTick] = useState(0)
   const [portalAuth, setPortalAuth] = useState(() => getLetterEditorAuth())
   const [mobileOpen, setMobileOpen] = useState(false)
   const [adminLoginOpen, setAdminLoginOpen] = useState(false)
@@ -35,19 +74,61 @@ export default function CommunityShell({
 
   useEffect(() => {
     let mounted = true
+    const onDynPagesUpdated = () => {
+      if (mounted) setDynPagesTick((n) => n + 1)
+    }
+    window.addEventListener('dynamic-pages-updated', onDynPagesUpdated)
+
+    // Hydrate dynamic pages index + cloud access roles for visitors & sub-admins on any device
+    fetchMainSiteConfig()
+      .then((cfg) => {
+        if (!mounted) return
+        if (Array.isArray(cfg?.access?.roles)) {
+          setCloudRoles(cfg.access.roles)
+          const auth = getLetterEditorAuth()
+          setCanViewPageBuilder(canUserSeePageBuilderMenu(auth, cfg.access.roles))
+        }
+        if (!Array.isArray(cfg?.dynamicPagesIndex)) {
+          loadDynamicPagesStore().catch(() => {})
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      mounted = false
+      window.removeEventListener('dynamic-pages-updated', onDynPagesUpdated)
+    }
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
     const syncAuth = async () => {
       const auth = getLetterEditorAuth()
-      if (mounted) setPortalAuth(auth)
+      if (mounted) {
+        setPortalAuth(auth)
+        setCanViewPageBuilder(canUserSeePageBuilderMenu(auth, cloudRoles))
+      }
       // Fast local check first (instant for Super Admin & cached sub-admins)
       const localAllowed = canSeeLetterEditorMenu()
       if (mounted) setCanViewAdminPortals(localAllowed)
 
-      // If logged in as a sub-admin on a fresh device (e.g. mobile), verify against cloud allowedAdmins
-      if (auth?.idToken && !localAllowed) {
+      // If logged in as a sub-admin on a fresh device (e.g. mobile), verify against cloud allowedAdmins & roles
+      if (auth?.idToken) {
+        if (!localAllowed) {
+          try {
+            const store = await loadLetterEditorStore(auth.idToken)
+            if (mounted) {
+              setCanViewAdminPortals(checkLetterEditorAccess(auth, store?.allowedAdmins).allowed)
+            }
+          } catch {
+            // ignore
+          }
+        }
         try {
-          const store = await loadLetterEditorStore(auth.idToken)
-          if (mounted) {
-            setCanViewAdminPortals(checkLetterEditorAccess(auth, store?.allowedAdmins).allowed)
+          const cfg = await fetchMainSiteConfig()
+          if (mounted && Array.isArray(cfg?.access?.roles)) {
+            setCloudRoles(cfg.access.roles)
+            setCanViewPageBuilder(canUserSeePageBuilderMenu(auth, cfg.access.roles))
           }
         } catch {
           // ignore
@@ -73,7 +154,7 @@ export default function CommunityShell({
     try {
       const signed = await signInLetterEditorAdmin(loginEmail.trim(), loginPass)
       setPortalAuth(signed)
-      // Check cloud allowedAdmins so delegated sub-admins immediately unlock their pages
+      // Check cloud allowedAdmins & roles so delegated sub-admins immediately unlock their pages
       let allowed = canSeeLetterEditorMenu()
       if (!allowed && signed?.idToken) {
         try {
@@ -83,7 +164,18 @@ export default function CommunityShell({
           // ignore
         }
       }
+      let nextRoles = cloudRoles
+      try {
+        const cfg = await fetchMainSiteConfig()
+        if (Array.isArray(cfg?.access?.roles)) {
+          nextRoles = cfg.access.roles
+          setCloudRoles(nextRoles)
+        }
+      } catch {
+        // ignore
+      }
       setCanViewAdminPortals(allowed)
+      setCanViewPageBuilder(canUserSeePageBuilderMenu(signed, nextRoles))
       setAdminLoginOpen(false)
       setLoginEmail('')
       setLoginPass('')
@@ -100,17 +192,33 @@ export default function CommunityShell({
     signOutLetterEditorAdmin()
     setPortalAuth(null)
     setCanViewAdminPortals(false)
+    setCanViewPageBuilder(false)
     window.dispatchEvent(new Event('trust-auth-changed'))
     window.dispatchEvent(new Event('storage'))
-    if (activePortalId === 'letter-editor') {
+    if (activePortalId === 'letter-editor' || activePortalId === 'page-builder') {
       navigateToPortal('home')
     }
   }
 
   const modules = getEnabledPortalModules()
-  const portalModules = modules.filter(
-    (m) => m.group === 'portals' && (!m.adminOnly || canViewAdminPortals)
+  const { isMaster: isMasterUser, perms: activeUserPerms } = getUserPermsForAuth(
+    portalAuth,
+    cloudRoles
   )
+  const portalModules = modules.filter((m) => {
+    if (m.group !== 'portals') return false
+    if (!m.adminOnly) return true
+    if (m.adminKind === 'page-builder') return canViewPageBuilder
+    if (m.adminKind === 'dynamic-page') {
+      return (
+        isMasterUser ||
+        activeUserPerms.includes('page_builder') ||
+        activeUserPerms.includes('all') ||
+        (m.permissionId && activeUserPerms.includes(m.permissionId))
+      )
+    }
+    return canViewAdminPortals
+  })
   const mainModules = modules.filter((m) => m.group === 'main')
 
   // If no extra community portals are enabled on this host, render content directly without a sidebar

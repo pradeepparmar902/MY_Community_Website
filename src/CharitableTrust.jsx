@@ -719,6 +719,15 @@ export const DEFAULT_STORAGE_ROUTING = {
       mediaProvider: "gdrive",
       folderName: "Letter_Editor",
       supportsDataToggle: true
+    },
+    dynamic_pages: {
+      label: "Dynamic Community Pages & Builder",
+      desc: "Custom community pages, visual sections, hero banners, PDFs & page settings",
+      icon: "🧩",
+      dataProvider: "gdrive",
+      mediaProvider: "gdrive",
+      folderName: "Dynamic_Pages",
+      supportsDataToggle: true
     }
   }
 };
@@ -1297,6 +1306,7 @@ export const getCollectionSectionKey = (collection) => {
   if (c === "newspaper" || c === "newspaper_views") return "newspaper";
   if (c === "bandharan" || c === "bandharan_views") return "bandharan";
   if (c === "letter_editor" || c === "letter_views") return "letter_editor";
+  if (c === "dynamic_pages") return "dynamic_pages";
   return "registrations";
 };
 
@@ -1497,6 +1507,42 @@ export const fbSaveLetterEditorStore = async (payloadData, idToken = "", forcePr
   if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
   const res = await storageDbFetch(
     "letter_editor/main",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(payloadData) },
+          updatedAt: { timestampValue: payloadData?.updatedAt || new Date().toISOString() }
+        }
+      })
+    },
+    forceProvider
+  );
+  return res.ok;
+};
+
+export const fbFetchDynamicPagesStore = async (idToken = "", forceProvider = null) => {
+  try {
+    const headers = {};
+    if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+    const res = await storageDbFetch(`dynamic_pages/main?t=${Date.now()}`, { headers, cache: "no-store" }, forceProvider);
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const raw = doc?.fields?.data?.stringValue || (typeof doc?.data === "string" ? doc.data : null);
+    if (raw) return JSON.parse(raw);
+    if (doc && Array.isArray(doc.pages)) return doc;
+    return null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export const fbSaveDynamicPagesStore = async (payloadData, idToken = "", forceProvider = null) => {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) headers["Authorization"] = `Bearer ${idToken}`;
+  const res = await storageDbFetch(
+    "dynamic_pages/main",
     {
       method: "PATCH",
       headers,
@@ -10983,6 +11029,7 @@ const ANAV = [
   {id:"meritlist",label:"Reports & Lists",icon:"📊"},
   {id:"inviteletters",label:"Letters, Invites & Passes",icon:"💌"},
   {id:"letter_editor",label:"Letter & WhatsApp Editor",icon:"✉️"},
+  {id:"page_builder",label:"Dynamic Page Builder",icon:"🧩"},
   {id:"newspaper",label:"Meghu Pushp Admin",icon:"📰"},
   {id:"newspaper_assistant",label:"Meghu Pushp Asst. Editor",icon:"📝"},
   {id:"bandharan",label:"Bandharan Admin",icon:"📜"},
@@ -13673,7 +13720,7 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
 
   let hasAccess = [];
   if (auth?.email) {
-    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "letter_editor", "certificates", "matrimony"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
+    hasAccess = master ? ["content", "seo", "overview", "donations", "events", "registrations", "memberdashboard", "volunteers", "gallery", "team", "medialibrary", "achievements", "storagerouting", "settings", "chatbotaccess", "whatsappadmin", "access", "masterdata", "backup", "profile", "meritlist", "inviteletters", "letter_editor", "page_builder", "newspaper", "newspaper_assistant", "bandharan", "election_card", "education", "samuh_lagan", "babasaheb", "about_meghwal", "certificates", "matrimony"] : [...(userRole?.permissions || []), "memberdashboard", "chatbotaccess", "whatsappadmin", "profile"];
   }
 
   const visibleNav = ANAV.filter(item => hasAccess.includes(item.id));
@@ -13752,7 +13799,8 @@ function Admin({ C, setC, setPage, auth, onLogout, onShowLogin }) {
                 samuh_lagan: "#/samuh-lagan",
                 babasaheb: "#/babasaheb",
                 about_meghwal: "#/about-meghwal",
-                letter_editor: "#/letter-editor"
+                letter_editor: "#/letter-editor",
+                page_builder: "#/page-builder"
               };
               if (portalHashMap[item.id]) {
                 window.location.hash = portalHashMap[item.id];
@@ -38633,7 +38681,28 @@ function AdminAccess({ C, setC, master, auth }) {
   if (!master) return <div style={{padding:40,textAlign:"center"}}>Access Denied.</div>;
 
   const roles = C.access?.roles || [];
-  const allPerms = ANAV.filter(item => !["access", "profile"].includes(item.id));
+  const dynIndexSource = Array.isArray(C?.dynamicPagesIndex)
+    ? C.dynamicPagesIndex
+    : (() => {
+        try {
+          const raw = localStorage.getItem("trust_dynamic_pages_index_v1");
+          return raw ? JSON.parse(raw) : [];
+        } catch {
+          return [];
+        }
+      })();
+  const customDynPerms = (Array.isArray(dynIndexSource) ? dynIndexSource : [])
+    .filter(p => p && !p.isBuiltin && p.permissionId)
+    .map(p => ({
+      id: p.permissionId,
+      label: `${p.labelEn || p.slug} Page Admin`,
+      icon: p.icon || "📄"
+    }));
+  const basePerms = ANAV.filter(item => !["access", "profile"].includes(item.id));
+  const allPerms = [
+    ...basePerms,
+    ...customDynPerms.filter(cp => !basePerms.some(b => b.id === cp.id))
+  ];
   const contentSubPerms = ["sections", "nav", "trust", "hero", "stats", "about", "programs", "events", "contact", "footer"];
 
   const [allUsers, setAllUsers] = useState([]);

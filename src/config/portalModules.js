@@ -149,10 +149,45 @@ export const PORTAL_MODULES = [
     storageKey: 'trust_letter_editor_enabled',
     envDisableKey: 'VITE_DISABLE_LETTER_EDITOR',
     adminOnly: true,
+    adminKind: 'letter-editor',
+    badgeEn: 'Admin',
+    badgeGu: 'એડમિન'
+  },
+  {
+    id: 'page-builder',
+    group: 'portals',
+    hash: '#/page-builder',
+    slug: 'page-builder',
+    icon: '🧩',
+    labelEn: 'Page Builder',
+    labelGu: 'પેજ બિલ્ડર',
+    descEn: 'Create & customize dynamic community pages and sections',
+    descGu: 'નવા સમુદાય પેજ અને વિભાગો બનાવો અને સજાવો',
+    storageKey: 'trust_page_builder_enabled',
+    envDisableKey: 'VITE_DISABLE_PAGE_BUILDER',
+    adminOnly: true,
+    adminKind: 'page-builder',
     badgeEn: 'Admin',
     badgeGu: 'એડમિન'
   }
 ]
+
+export const readCachedDynamicPagesIndex = () => {
+  if (typeof window === 'undefined') return []
+  if (Array.isArray(window.__MMP_DYNAMIC_PAGES_INDEX__)) {
+    return window.__MMP_DYNAMIC_PAGES_INDEX__
+  }
+  try {
+    const raw = window.localStorage?.getItem('trust_dynamic_pages_index_v1')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed
+    }
+  } catch {
+    // ignore
+  }
+  return []
+}
 
 export const isCommunityPortalsHost = () => {
   if (typeof window === 'undefined') return true
@@ -178,25 +213,116 @@ export const isPortalModuleEnabled = (mod) => {
   return isCommunityPortalsHost()
 }
 
-export const getEnabledPortalModules = () =>
-  PORTAL_MODULES.filter((mod) => isPortalModuleEnabled(mod))
+export const getEnabledPortalModules = () => {
+  const base = PORTAL_MODULES.filter((mod) => isPortalModuleEnabled(mod))
+  if (!isCommunityPortalsHost()) return base
+
+  const dynIndex = readCachedDynamicPagesIndex()
+  if (!Array.isArray(dynIndex) || dynIndex.length === 0) return base
+
+  const builtinOverrides = new Map()
+  const customPages = []
+
+  for (const entry of dynIndex) {
+    if (!entry || !entry.id) continue
+    if (entry.isBuiltin) {
+      builtinOverrides.set(entry.id, entry)
+    } else if (entry.slug) {
+      customPages.push(entry)
+    }
+  }
+
+  customPages.sort((a, b) => (a.order || 999) - (b.order || 999))
+
+  const publicAndMain = []
+  const adminTools = []
+
+  for (const mod of base) {
+    if (mod.id === 'letter-editor' || mod.id === 'page-builder') {
+      adminTools.push(mod)
+      continue
+    }
+    const ov = builtinOverrides.get(mod.id)
+    if (ov) {
+      if (ov.showInSidebar === false) continue
+      const isDraftOrAdmin = Boolean(ov.adminOnly || ov.status === 'draft')
+      publicAndMain.push({
+        ...mod,
+        icon: ov.icon || mod.icon,
+        labelEn: ov.labelEn || mod.labelEn,
+        labelGu: ov.labelGu || mod.labelGu,
+        descEn: ov.descEn || mod.descEn,
+        descGu: ov.descGu || mod.descGu,
+        badgeEn: ov.status === 'draft' ? 'Draft' : (ov.badgeEn ?? mod.badgeEn),
+        badgeGu: ov.status === 'draft' ? 'ડ્રાફ્ટ' : (ov.badgeGu ?? mod.badgeGu),
+        adminOnly: isDraftOrAdmin,
+        adminKind: isDraftOrAdmin ? 'dynamic-page' : undefined,
+        permissionId: ov.permissionId || mod.id.replace(/-/g, '_')
+      })
+    } else {
+      publicAndMain.push(mod)
+    }
+  }
+
+  for (const p of customPages) {
+    if (p.showInSidebar === false) continue
+    const cleanSlug = String(p.slug).trim().toLowerCase()
+    if (!cleanSlug) continue
+    const isDraftOrAdmin = Boolean(p.adminOnly || p.status === 'draft')
+    publicAndMain.push({
+      id: `p/${cleanSlug}`,
+      pageId: p.id,
+      group: 'portals',
+      hash: `#/p/${cleanSlug}`,
+      slug: `p/${cleanSlug}`,
+      dynamicSlug: cleanSlug,
+      icon: p.icon || '📄',
+      labelEn: p.labelEn || 'Page',
+      labelGu: p.labelGu || p.labelEn || 'પેજ',
+      descEn: p.descEn || '',
+      descGu: p.descGu || '',
+      badgeEn: p.status === 'draft' ? 'Draft' : (p.badgeEn ?? 'New'),
+      badgeGu: p.status === 'draft' ? 'ડ્રાફ્ટ' : (p.badgeGu ?? 'નવું'),
+      adminOnly: isDraftOrAdmin,
+      adminKind: isDraftOrAdmin ? 'dynamic-page' : undefined,
+      permissionId: p.permissionId || `dynpage_${cleanSlug.replace(/-/g, '_')}`
+    })
+  }
+
+  return [...publicAndMain, ...adminTools]
+}
 
 export const resolveActivePortalId = () => {
   if (typeof window === 'undefined') return 'home'
 
-  const hash = (window.location.hash || '').toLowerCase()
+  const rawHash = window.location.hash || ''
+  const hashNoQuery = rawHash.split('?')[0].toLowerCase()
   const path = (window.location.pathname || '').toLowerCase()
   const params = new URLSearchParams(window.location.search)
   const queryPage = (params.get('page') || '').toLowerCase()
 
-  const enabled = getEnabledPortalModules()
+  if (isCommunityPortalsHost()) {
+    if (hashNoQuery === '#/page-builder' || hashNoQuery.startsWith('#/page-builder/')) {
+      return 'page-builder'
+    }
+    if (hashNoQuery.startsWith('#/p/')) {
+      const slug = hashNoQuery.slice(4).split('/')[0].trim()
+      if (slug) return `p/${slug}`
+    }
+  }
 
-  for (const mod of enabled) {
+  // Check all static portal modules (even if hidden from sidebar) + enabled dynamic modules
+  const candidates = isCommunityPortalsHost()
+    ? [...PORTAL_MODULES.filter((m) => isPortalModuleEnabled(m)), ...getEnabledPortalModules()]
+    : PORTAL_MODULES.filter((m) => isPortalModuleEnabled(m))
+
+  for (const mod of candidates) {
     if (!mod.slug) continue
     const slug = mod.slug.toLowerCase()
     const matches =
-      hash.startsWith(`#/${slug}`) ||
-      hash === `#${slug}` ||
+      hashNoQuery === `#/${slug}` ||
+      hashNoQuery.startsWith(`#/${slug}/`) ||
+      hashNoQuery === `#${slug}` ||
       path.endsWith(`/${slug}`) ||
       queryPage === slug
 
@@ -208,7 +334,13 @@ export const resolveActivePortalId = () => {
 
 export const navigateToPortal = (portalId) => {
   if (typeof window === 'undefined') return
-  const target = PORTAL_MODULES.find((m) => m.id === portalId) || PORTAL_MODULES[0]
+  const allMods = getEnabledPortalModules()
+  const target =
+    allMods.find((m) => m.id === portalId) ||
+    PORTAL_MODULES.find((m) => m.id === portalId) ||
+    (String(portalId || '').startsWith('p/')
+      ? { id: portalId, hash: `#/${portalId}` }
+      : PORTAL_MODULES[0])
   const url = new URL(window.location.href)
   url.searchParams.delete('page')
 

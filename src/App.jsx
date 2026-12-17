@@ -6,20 +6,33 @@ import BandharanPage from './bandharan/BandharanPage'
 import ElectionCardPage from './election-card/ElectionCardPage'
 import LetterEditorPage from './letter-editor/LetterEditorPage'
 import PublicNoticePage from './letter-editor/PublicNoticePage'
-import CommunityPortalScaffoldPage from './components/CommunityPortalScaffoldPage'
-import { COMMUNITY_SCAFFOLD_PAGES } from './config/communityPagesConfig'
+import DynamicPageRenderer from './page-builder/DynamicPageRenderer'
+import DynamicPageBuilder from './page-builder/DynamicPageBuilder'
 import CommunityShell from './components/CommunityShell'
 import { navigateToPortal, resolveActivePortalId } from './config/portalModules'
 
+const readBuilderTargetPageId = () => {
+  if (typeof window === 'undefined') return ''
+  const rawHash = window.location.hash || ''
+  const qIdx = rawHash.indexOf('?')
+  if (qIdx === -1) return ''
+  const sp = new URLSearchParams(rawHash.slice(qIdx + 1))
+  return sp.get('page') || ''
+}
+
 function App() {
   const [activePortalId, setActivePortalId] = useState(resolveActivePortalId)
+  const [builderPageId, setBuilderPageId] = useState(readBuilderTargetPageId)
   const [lang, setLang] = useState(() => {
     if (typeof window === 'undefined') return 'en'
     return window.localStorage?.getItem('community_portal_lang') === 'gu' ? 'gu' : 'en'
   })
 
   useEffect(() => {
-    const syncRoute = () => setActivePortalId(resolveActivePortalId())
+    const syncRoute = () => {
+      setActivePortalId(resolveActivePortalId())
+      setBuilderPageId(readBuilderTargetPageId())
+    }
     window.addEventListener('hashchange', syncRoute)
     window.addEventListener('popstate', syncRoute)
     return () => {
@@ -48,9 +61,24 @@ function App() {
     return (sp.get('page') || '').toLowerCase() === 'notice'
   }
 
+  const handleOpenBuilderForPage = (targetPageId) => {
+    window.location.hash = `#/page-builder?page=${encodeURIComponent(targetPageId)}`
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const renderActivePage = () => {
     if (isPublicNoticeRoute()) {
       return <PublicNoticePage lang={lang} onBack={handleBackToMain} />
+    }
+    if (String(activePortalId || '').startsWith('p/')) {
+      return (
+        <DynamicPageRenderer
+          pageSlug={activePortalId.slice(2)}
+          lang={lang}
+          onBack={handleBackToMain}
+          onOpenBuilder={handleOpenBuilderForPage}
+        />
+      )
     }
     switch (activePortalId) {
       case 'matrimony':
@@ -66,8 +94,17 @@ function App() {
       case 'babasaheb':
       case 'about-meghwal':
         return (
-          <CommunityPortalScaffoldPage
-            config={COMMUNITY_SCAFFOLD_PAGES[activePortalId]}
+          <DynamicPageRenderer
+            pageId={activePortalId}
+            lang={lang}
+            onBack={handleBackToMain}
+            onOpenBuilder={handleOpenBuilderForPage}
+          />
+        )
+      case 'page-builder':
+        return (
+          <DynamicPageBuilder
+            initialPageId={builderPageId}
             lang={lang}
             onBack={handleBackToMain}
           />

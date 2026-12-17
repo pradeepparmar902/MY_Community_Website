@@ -132,6 +132,20 @@ export async function fetchMainSiteConfig() {
       if (!cfg.portalLinks && Object.keys(localLinks).length > 0) {
         cfg.portalLinks = localLinks;
       }
+      // Hydrate dynamic pages sidebar index for all visitors
+      if (Array.isArray(cfg.dynamicPagesIndex) && typeof window !== "undefined") {
+        window.__MMP_DYNAMIC_PAGES_INDEX__ = cfg.dynamicPagesIndex;
+        try {
+          const nextJson = JSON.stringify(cfg.dynamicPagesIndex);
+          const prevJson = localStorage.getItem("trust_dynamic_pages_index_v1");
+          if (nextJson !== prevJson) {
+            localStorage.setItem("trust_dynamic_pages_index_v1", nextJson);
+            window.dispatchEvent(new Event("dynamic-pages-updated"));
+          }
+        } catch {
+          // ignore
+        }
+      }
       return cfg;
     }
   } catch {
