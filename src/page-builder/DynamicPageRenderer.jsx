@@ -216,7 +216,10 @@ export default function DynamicPageRenderer({
       const imgUrl = normalizeMediaImageUrl(sec.imageUrl);
       const isStudioPreviewEditable = Boolean(previewPage && onUpdateSection);
 
-      if (sec.layout === "freehand") {
+      if (
+        sec.layout === "freehand" ||
+        (isStudioPreviewEditable && (!sec.layout || sec.layout === "centered"))
+      ) {
         return (
           <FreehandHeroStage
             key={sec.id}
@@ -226,7 +229,6 @@ export default function DynamicPageRenderer({
             onUpdate={
               isStudioPreviewEditable ? (patch) => onUpdateSection(sec.id, patch) : null
             }
-            onImageClick={(url) => setLightboxImg(url)}
           />
         );
       }
@@ -352,7 +354,15 @@ export default function DynamicPageRenderer({
         );
         const imgCol = (
           <div className="dpb-hero-img-box">
-            <img src={imgUrl} alt={title || "Hero"} onClick={() => setLightboxImg(imgUrl)} />
+            <img
+              src={imgUrl}
+              alt={title || "Hero"}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onClick={() => {
+                if (!isStudioPreviewEditable) setLightboxImg(imgUrl);
+              }}
+            />
           </div>
         );
         return (
@@ -411,7 +421,9 @@ export default function DynamicPageRenderer({
                 <img
                   src={imgUrl}
                   alt={title || "Hero"}
-                  onClick={() => setLightboxImg(imgUrl)}
+                  draggable={false}
+                  onDragStart={(e) => e.preventDefault()}
+                  style={{ cursor: "default" }}
                 />
               </div>
             )}
