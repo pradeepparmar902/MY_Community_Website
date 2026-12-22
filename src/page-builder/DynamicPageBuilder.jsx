@@ -53,6 +53,7 @@ export default function DynamicPageBuilder({
   const [store, setStore] = useState({ pages: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [uploadingKey, setUploadingKey] = useState("");
   const [translatingKey, setTranslatingKey] = useState("");
   const [toast, setToast] = useState(null);
@@ -177,6 +178,7 @@ export default function DynamicPageBuilder({
 
   const updateActivePage = (updater) => {
     if (!activePage) return;
+    setIsDirty(true);
     setStore((prev) => ({
       ...prev,
       pages: (prev.pages || []).map((p) => {
@@ -202,9 +204,12 @@ export default function DynamicPageBuilder({
       const target = overrideStore || store;
       const saved = await saveDynamicPagesStore(target, auth?.idToken || "");
       setStore(saved);
-      notify("ok", "✅ Saved & published dynamic pages! Left Side Panel updated.");
+      setIsDirty(false);
+      notify("ok", "✅ Saved & published! Changes are now live on the website.");
+      return true;
     } catch (err) {
       notify("err", err?.message || "Failed to save pages.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -253,6 +258,7 @@ export default function DynamicPageBuilder({
     list[idx] = list[swapIdx];
     list[swapIdx] = tmp;
     const reordered = list.map((p, i) => ({ ...p, order: i + 1 }));
+    setIsDirty(true);
     setStore({ ...store, pages: reordered });
   };
 
@@ -461,51 +467,77 @@ export default function DynamicPageBuilder({
   }, [mainConfig?.mediaLibrary, mediaSearch]);
 
   // Helper UI widget for picking from Media Library OR Direct Upload
-  const renderImageControl = (currentUrl, uploadKey, onUrlChange) => (
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      {currentUrl && (
-        <img
-          src={normalizeMediaImageUrl(currentUrl)}
-          alt="Preview"
-          style={{ width: 46, height: 46, borderRadius: 8, objectFit: "cover", border: "1px solid #cbd5e1" }}
-        />
-      )}
-      <input
-        type="text"
-        className="dpb-input"
-        style={{ flex: "1 1 180px" }}
-        value={currentUrl || ""}
-        onChange={(e) => onUrlChange(e.target.value)}
-        placeholder="Image URL or choose from Media Library / Upload..."
-      />
-      <button
-        type="button"
-        className="dpb-mini-btn"
-        style={{ background: "#ccfbf1", borderColor: "#14b8a6", color: "#0f766e", padding: "6px 10px" }}
-        onClick={() => setMediaPickerCb(() => onUrlChange)}
-      >
-        📁 Media Library
-      </button>
-      <label
-        className="dpb-mini-btn"
-        style={{ background: "#eff6ff", borderColor: "#93c5fd", color: "#1d4ed8", padding: "6px 10px" }}
-      >
-        {uploadingKey === uploadKey ? "⏳ Uploading..." : "📤 Upload"}
-        <input
-          type="file"
-          accept="image/*"
-          style={{ display: "none" }}
-          disabled={Boolean(uploadingKey)}
-          onChange={(e) => handleDirectUpload(e.target.files?.[0], uploadKey, "image", onUrlChange)}
-        />
-      </label>
-      {currentUrl && (
-        <button type="button" className="dpb-mini-btn" onClick={() => onUrlChange("")}>
-          ✕
+  const renderImageControl = (currentUrl, uploadKey, onUrlChange) => {
+    const isEmbeddedDataUrl = String(currentUrl || "").startsWith("data:image/");
+    return (
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        {currentUrl && (
+          <img
+            src={normalizeMediaImageUrl(currentUrl)}
+            alt="Preview"
+            style={{ width: 48, height: 48, borderRadius: 10, objectFit: "cover", border: "1.5px solid #cbd5e1", background: "#f8fafc" }}
+          />
+        )}
+        {isEmbeddedDataUrl ? (
+          <div
+            className="dpb-input"
+            style={{
+              flex: "1 1 180px",
+              background: "#f0fdf4",
+              borderColor: "#86efac",
+              color: "#166534",
+              fontWeight: 700,
+              display: "flex",
+              alignItems: "center"
+            }}
+          >
+            ✅ Image attached from Media Library
+          </div>
+        ) : (
+          <input
+            type="text"
+            className="dpb-input"
+            style={{ flex: "1 1 180px" }}
+            value={currentUrl || ""}
+            onChange={(e) => onUrlChange(e.target.value)}
+            placeholder="Image URL or choose from Media Library / Upload..."
+          />
+        )}
+        <button
+          type="button"
+          className="dpb-mini-btn"
+          style={{ background: "#ccfbf1", borderColor: "#14b8a6", color: "#0f766e", padding: "6px 10px" }}
+          onClick={() => setMediaPickerCb(() => onUrlChange)}
+        >
+          📁 Media Library
         </button>
-      )}
-    </div>
-  );
+        <label
+          className="dpb-mini-btn"
+          style={{ background: "#eff6ff", borderColor: "#93c5fd", color: "#1d4ed8", padding: "6px 10px" }}
+        >
+          {uploadingKey === uploadKey ? "⏳ Uploading..." : "📤 Upload"}
+          <input
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            disabled={Boolean(uploadingKey)}
+            onChange={(e) => handleDirectUpload(e.target.files?.[0], uploadKey, "image", onUrlChange)}
+          />
+        </label>
+        {currentUrl && (
+          <button
+            type="button"
+            className="dpb-mini-btn"
+            style={{ color: "#b91c1c" }}
+            title="Remove image"
+            onClick={() => onUrlChange("")}
+          >
+            ✕ Remove
+          </button>
+        )}
+      </div>
+    );
+  };
 
   // GATE 1: Login required
   if (!auth?.idToken) {
@@ -617,16 +649,36 @@ export default function DynamicPageBuilder({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {isDirty && (
+            <span
+              style={{
+                padding: "5px 10px",
+                borderRadius: 999,
+                background: "#fef3c7",
+                color: "#92400e",
+                fontSize: "0.74rem",
+                fontWeight: 800,
+                border: "1px solid #fcd34d"
+              }}
+            >
+              ● Unsaved Changes
+            </span>
+          )}
           {activePage && (
             <button
               type="button"
               className="dpb-btn"
               style={{ background: "rgba(255,255,255,0.14)", color: "#fff" }}
-              onClick={() => {
+              disabled={saving}
+              onClick={async () => {
+                if (isDirty) {
+                  const ok = await handleSaveAll();
+                  if (!ok) return;
+                }
                 window.location.hash = livePageHash;
               }}
             >
-              🔗 Open Live Page
+              🔗 {isDirty ? "Save & Open Live Page" : "Open Live Page"}
             </button>
           )}
           <button
@@ -813,36 +865,60 @@ export default function DynamicPageBuilder({
                 )}
               </div>
 
-              {studioTab === "sections" && (
-                <button
-                  type="button"
-                  className="dpb-btn dpb-btn-primary"
-                  onClick={() => setShowAddPalette((v) => !v)}
-                >
-                  {showAddPalette ? "✕ Close Section Picker" : "➕ Add Section"}
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {studioTab === "sections" && (
+                  <>
+                    {openSecId && (
+                      <button
+                        type="button"
+                        className="dpb-btn dpb-btn-outline"
+                        onClick={() => setOpenSecId("")}
+                      >
+                        ▲ Collapse All
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="dpb-btn dpb-btn-teal"
+                      onClick={() => setShowAddPalette((v) => !v)}
+                    >
+                      {showAddPalette ? "✕ Close Section Picker" : "➕ Add Section"}
+                    </button>
+                  </>
+                )}
 
-              {studioTab === "preview" && (
-                <div style={{ display: "flex", gap: 6 }}>
+                {studioTab === "preview" && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`dpb-mini-btn${previewLang === "en" ? " is-active" : ""}`}
+                      style={previewLang === "en" ? { background: "#0f2d3a", color: "#fff" } : undefined}
+                      onClick={() => setPreviewLang("en")}
+                    >
+                      English Preview
+                    </button>
+                    <button
+                      type="button"
+                      className={`dpb-mini-btn${previewLang === "gu" ? " is-active" : ""}`}
+                      style={previewLang === "gu" ? { background: "#e8650a", color: "#fff", borderColor: "#e8650a" } : undefined}
+                      onClick={() => setPreviewLang("gu")}
+                    >
+                      ગુજરાતી Preview
+                    </button>
+                  </div>
+                )}
+
+                {(studioTab === "sections" || studioTab === "preview" || studioTab === "settings") && (
                   <button
                     type="button"
-                    className={`dpb-mini-btn${previewLang === "en" ? " is-active" : ""}`}
-                    style={previewLang === "en" ? { background: "#0f2d3a", color: "#fff" } : undefined}
-                    onClick={() => setPreviewLang("en")}
+                    className="dpb-btn dpb-btn-primary"
+                    onClick={() => handleSaveAll()}
+                    disabled={saving}
                   >
-                    English Preview
+                    {saving ? "⏳ Saving..." : isDirty ? "💾 Save & Publish *" : "💾 Save & Publish"}
                   </button>
-                  <button
-                    type="button"
-                    className={`dpb-mini-btn${previewLang === "gu" ? " is-active" : ""}`}
-                    style={previewLang === "gu" ? { background: "#e8650a", color: "#fff", borderColor: "#e8650a" } : undefined}
-                    onClick={() => setPreviewLang("gu")}
-                  >
-                    ગુજરાતી Preview
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* ADD NEW SECTION PALETTE (9 SECTION TYPES) */}
@@ -978,7 +1054,20 @@ export default function DynamicPageBuilder({
                             >
                               🗑️
                             </button>
-                            <span style={{ fontSize: "0.8rem", paddingLeft: 4 }}>{isOpen ? "▲" : "▼"}</span>
+                            <button
+                              type="button"
+                              className="dpb-mini-btn"
+                              style={{
+                                background: isOpen ? "#0f2d3a" : "#f1f5f9",
+                                color: isOpen ? "#ffffff" : "#0f2d3a",
+                                borderColor: isOpen ? "#0f2d3a" : "#cbd5e1",
+                                padding: "4px 9px"
+                              }}
+                              onClick={() => setOpenSecId(isOpen ? "" : sec.id)}
+                              title={isOpen ? "Collapse section" : "Expand section to edit"}
+                            >
+                              {isOpen ? "▲ Collapse" : "▼ Edit"}
+                            </button>
                           </div>
                         </div>
 
@@ -1125,11 +1214,55 @@ export default function DynamicPageBuilder({
                                 </div>
 
                                 <div className="dpb-field">
-                                  <label>Hero Image (Optional — for Cover or Split Hero)</label>
+                                  <label>Hero Image (Works on Centered, Cover &amp; Split Hero Layouts)</label>
                                   {renderImageControl(sec.imageUrl, `hero_${sec.id}`, (url) =>
                                     updateSection(sec.id, { imageUrl: url })
                                   )}
                                 </div>
+
+                                {sec.imageUrl && (!sec.layout || sec.layout === "centered") && (
+                                  <div className="dpb-form-row">
+                                    <div className="dpb-field">
+                                      <label>Centered Hero Image Display Style</label>
+                                      <select
+                                        className="dpb-select"
+                                        value={sec.heroImageShape || "portrait"}
+                                        onChange={(e) => updateSection(sec.id, { heroImageShape: e.target.value })}
+                                      >
+                                        <option value="portrait">Portrait / Emblem Circle (124×124px)</option>
+                                        <option value="card">Framed Portrait / Photo Card</option>
+                                        <option value="banner">Wide Hero Banner Image</option>
+                                      </select>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {sec.imageUrl && sec.layout === "cover" && (
+                                  <div className="dpb-form-row">
+                                    <div className="dpb-field">
+                                      <label>Cover Dark Overlay ({Math.round((sec.overlayOpacity ?? 0.6) * 100)}%)</label>
+                                      <input
+                                        type="range"
+                                        min="0.15"
+                                        max="0.9"
+                                        step="0.05"
+                                        value={sec.overlayOpacity ?? 0.6}
+                                        onChange={(e) => updateSection(sec.id, { overlayOpacity: Number(e.target.value) })}
+                                      />
+                                    </div>
+                                    <div className="dpb-field">
+                                      <label>Cover Banner Height (px)</label>
+                                      <input
+                                        type="number"
+                                        className="dpb-input"
+                                        min={200}
+                                        max={560}
+                                        value={sec.minHeight || 300}
+                                        onChange={(e) => updateSection(sec.id, { minHeight: Number(e.target.value) || 300 })}
+                                      />
+                                    </div>
+                                  </div>
+                                )}
 
                                 <div className="dpb-form-row">
                                   <div className="dpb-field">
@@ -2072,6 +2205,45 @@ export default function DynamicPageBuilder({
                                 </div>
                               </>
                             )}
+
+                            {/* SECTION CARD ACTION FOOTER: COLLAPSE + PREVIEW + SAVE & PUBLISH */}
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 10,
+                                flexWrap: "wrap",
+                                paddingTop: 12,
+                                marginTop: 4,
+                                borderTop: "1px dashed #cbd5e1"
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className="dpb-btn dpb-btn-outline"
+                                onClick={() => setOpenSecId("")}
+                              >
+                                ▲ Collapse Section
+                              </button>
+                              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="dpb-btn dpb-btn-outline"
+                                  onClick={() => setStudioTab("preview")}
+                                >
+                                  👁️ Live Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dpb-btn dpb-btn-primary"
+                                  onClick={() => handleSaveAll()}
+                                  disabled={saving}
+                                >
+                                  {saving ? "⏳ Saving..." : "💾 Save & Publish"}
+                                </button>
+                              </div>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -2217,17 +2389,27 @@ export default function DynamicPageBuilder({
                   </label>
                 </div>
 
-                {!activePage.isBuiltin && isFullBuilderAdmin && (
-                  <div style={{ paddingTop: 12, borderTop: "1px solid #f1f5f9", display: "flex", justifyContent: "flex-end" }}>
-                    <button
-                      type="button"
-                      className="dpb-btn dpb-btn-danger"
-                      onClick={() => handleDeletePage(activePage)}
-                    >
-                      🗑️ Delete Page Permanently
-                    </button>
+                <div style={{ paddingTop: 12, borderTop: "1px solid #f1f5f9", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <div>
+                    {!activePage.isBuiltin && isFullBuilderAdmin && (
+                      <button
+                        type="button"
+                        className="dpb-btn dpb-btn-danger"
+                        onClick={() => handleDeletePage(activePage)}
+                      >
+                        🗑️ Delete Page Permanently
+                      </button>
+                    )}
                   </div>
-                )}
+                  <button
+                    type="button"
+                    className="dpb-btn dpb-btn-primary"
+                    onClick={() => handleSaveAll()}
+                    disabled={saving}
+                  >
+                    {saving ? "⏳ Saving..." : "💾 Save & Publish Settings"}
+                  </button>
+                </div>
               </div>
             )}
 

@@ -337,7 +337,9 @@ export default function DynamicPageRenderer({
         );
       }
 
-      // Centered / clean hero (no image or centered layout)
+      // Centered / clean hero (supports optional centered portrait/card/banner image!)
+      const centeredLayout = sec.layout === "centered" || isCenter || !sec.layout;
+      const heroShape = sec.heroImageShape || "portrait";
       return (
         <section
           key={sec.id}
@@ -347,17 +349,29 @@ export default function DynamicPageRenderer({
             color: themeObj.text,
             border: `1px solid ${themeObj.border}`,
             padding: "32px 28px",
-            textAlign: sec.layout === "centered" || isCenter ? "center" : "left"
+            textAlign: centeredLayout ? "center" : "left"
           }}
         >
           <div
             style={
-              sec.layout === "centered" || isCenter
+              centeredLayout
                 ? { maxWidth: 820, margin: "0 auto", display: "flex", flexDirection: "column", alignItems: "center" }
                 : undefined
             }
           >
             {badge && <div className="dpb-hero-badge">{badge}</div>}
+            {imgUrl && (
+              <div
+                className={`dpb-hero-centered-media shape-${heroShape}`}
+                style={!centeredLayout ? { justifyContent: "flex-start" } : undefined}
+              >
+                <img
+                  src={imgUrl}
+                  alt={title || "Hero"}
+                  onClick={() => setLightboxImg(imgUrl)}
+                />
+              </div>
+            )}
             {title && <h1 className="dpb-hero-title">{title}</h1>}
             {sub && <p className="dpb-hero-sub">{sub}</p>}
             {(pBtn || sBtn) && (
