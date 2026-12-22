@@ -3,6 +3,7 @@ import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import "./pageBuilder.css";
 import DynamicPageRenderer from "./DynamicPageRenderer";
+import FreehandHeroStage, { FREEHAND_PRESETS } from "./FreehandHeroStage";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import {
   fetchMainSiteConfig,
@@ -1139,16 +1140,51 @@ export default function DynamicPageBuilder({
                                 <div className="dpb-form-row">
                                   <div className="dpb-field">
                                     <label>Hero Layout Style</label>
-                                    <select
-                                      className="dpb-select"
-                                      value={sec.layout || "centered"}
-                                      onChange={(e) => updateSection(sec.id, { layout: e.target.value })}
-                                    >
-                                      <option value="centered">Centered Clean Hero</option>
-                                      <option value="cover">Full-Width Background Cover Image</option>
-                                      <option value="split_right">Split — Text Left + Image Right</option>
-                                      <option value="split_left">Split — Image Left + Text Right</option>
-                                    </select>
+                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                      <select
+                                        className="dpb-select"
+                                        style={{ flex: "1 1 210px" }}
+                                        value={sec.layout || "centered"}
+                                        onChange={(e) => {
+                                          const nextLayout = e.target.value;
+                                          if (nextLayout === "freehand" && !sec.freehandPos) {
+                                            updateSection(sec.id, {
+                                              layout: "freehand",
+                                              freehandHeight: sec.freehandHeight || 330,
+                                              freehandPos: JSON.parse(
+                                                JSON.stringify(FREEHAND_PRESETS.centered_stack.pos)
+                                              )
+                                            });
+                                          } else {
+                                            updateSection(sec.id, { layout: nextLayout });
+                                          }
+                                        }}
+                                      >
+                                        <option value="freehand">✋ Freehand Drag &amp; Position (Move Elements Anywhere)</option>
+                                        <option value="centered">Centered Clean Hero</option>
+                                        <option value="cover">Full-Width Background Cover Image</option>
+                                        <option value="split_right">Split — Text Left + Image Right</option>
+                                        <option value="split_left">Split — Image Left + Text Right</option>
+                                      </select>
+                                      {sec.layout !== "freehand" && (
+                                        <button
+                                          type="button"
+                                          className="dpb-btn dpb-btn-primary"
+                                          style={{ padding: "6px 12px", fontSize: "0.78rem" }}
+                                          onClick={() =>
+                                            updateSection(sec.id, {
+                                              layout: "freehand",
+                                              freehandHeight: sec.freehandHeight || 330,
+                                              freehandPos:
+                                                sec.freehandPos ||
+                                                JSON.parse(JSON.stringify(FREEHAND_PRESETS.centered_stack.pos))
+                                            })
+                                          }
+                                        >
+                                          ✋ Freehand Drag Mode
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
                                   <div className="dpb-field">
                                     <label>Top Badge (EN / ગુજરાતી)</label>
@@ -1261,6 +1297,58 @@ export default function DynamicPageBuilder({
                                         onChange={(e) => updateSection(sec.id, { minHeight: Number(e.target.value) || 300 })}
                                       />
                                     </div>
+                                  </div>
+                                )}
+
+                                {sec.layout === "freehand" && (
+                                  <div
+                                    style={{
+                                      background: "#f8fafc",
+                                      border: "1.5px solid #fdba74",
+                                      borderRadius: 14,
+                                      padding: 12,
+                                      display: "flex",
+                                      flexDirection: "column",
+                                      gap: 10
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                      <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#0f2d3a" }}>
+                                        🎯 Drag Badge, Logo, Heading &amp; Subtitle Anywhere on the Hero Canvas Below:
+                                      </div>
+                                      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                                        {sec.imageUrl && (
+                                          <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}>
+                                            <input
+                                              type="checkbox"
+                                              checked={Boolean(sec.freehandBgCover)}
+                                              onChange={(e) =>
+                                                updateSection(sec.id, { freehandBgCover: e.target.checked })
+                                              }
+                                            />
+                                            Use image as full background cover
+                                          </label>
+                                        )}
+                                        <select
+                                          className="dpb-select"
+                                          style={{ width: "auto", padding: "4px 8px", fontSize: "0.75rem" }}
+                                          value={sec.freehandMobileMode || "scaled"}
+                                          onChange={(e) =>
+                                            updateSection(sec.id, { freehandMobileMode: e.target.value })
+                                          }
+                                        >
+                                          <option value="scaled">📱 Mobile: Keep Exact Freehand Positions (Scaled)</option>
+                                          <option value="stack">📱 Mobile: Auto-Stack Vertically on Small Phones</option>
+                                        </select>
+                                      </div>
+                                    </div>
+
+                                    <FreehandHeroStage
+                                      sec={sec}
+                                      lang={previewLang}
+                                      editable
+                                      onUpdate={(patch) => updateSection(sec.id, patch)}
+                                    />
                                   </div>
                                 )}
 
@@ -2256,7 +2344,11 @@ export default function DynamicPageBuilder({
             {/* TAB 2: LIVE REAL-TIME PREVIEW */}
             {studioTab === "preview" && (
               <div className="dpb-panel" style={{ padding: 12, background: "#f1f5f9" }}>
-                <DynamicPageRenderer previewPage={activePage} lang={previewLang} />
+                <DynamicPageRenderer
+                  previewPage={activePage}
+                  lang={previewLang}
+                  onUpdateSection={(secId, patch) => updateSection(secId, patch)}
+                />
               </div>
             )}
 

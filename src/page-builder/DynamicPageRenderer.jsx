@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import "./pageBuilder.css";
 import PortalTeamView from "../components/PortalTeamView";
 import PortalGalleryView from "../components/PortalGalleryView";
+import FreehandHeroStage, { FREEHAND_PRESETS } from "./FreehandHeroStage";
 import { usePortalLinks } from "../components/usePortalLinks";
 import {
   extractDriveFileId,
@@ -40,7 +41,8 @@ export default function DynamicPageRenderer({
   previewPage = null,
   lang = "en",
   onBack = null,
-  onOpenBuilder = null
+  onOpenBuilder = null,
+  onUpdateSection = null
 }) {
   const [store, setStore] = useState({ pages: [] });
   const [loading, setLoading] = useState(!previewPage);
@@ -212,6 +214,44 @@ export default function DynamicPageRenderer({
       const pBtn = pickLang(lang, sec.primaryBtnTextEn, sec.primaryBtnTextGu);
       const sBtn = pickLang(lang, sec.secondaryBtnTextEn, sec.secondaryBtnTextGu);
       const imgUrl = normalizeMediaImageUrl(sec.imageUrl);
+      const isStudioPreviewEditable = Boolean(previewPage && onUpdateSection);
+
+      if (sec.layout === "freehand") {
+        return (
+          <FreehandHeroStage
+            key={sec.id}
+            sec={sec}
+            lang={lang}
+            editable={isStudioPreviewEditable}
+            onUpdate={
+              isStudioPreviewEditable ? (patch) => onUpdateSection(sec.id, patch) : null
+            }
+            onImageClick={(url) => setLightboxImg(url)}
+          />
+        );
+      }
+
+      const activateFreehandBtn = isStudioPreviewEditable ? (
+        <button
+          type="button"
+          className="dpb-fh-enable-float"
+          onClick={() => {
+            const preset =
+              sec.layout === "split_left" && imgUrl
+                ? FREEHAND_PRESETS.logo_left
+                : sec.layout === "split_right" && imgUrl
+                  ? FREEHAND_PRESETS.logo_right
+                  : FREEHAND_PRESETS.centered_stack;
+            onUpdateSection(sec.id, {
+              layout: "freehand",
+              freehandHeight: sec.freehandHeight || preset.height,
+              freehandPos: sec.freehandPos || JSON.parse(JSON.stringify(preset.pos))
+            });
+          }}
+        >
+          ✋ Enable Freehand Drag &amp; Position
+        </button>
+      ) : null;
 
       if (sec.layout === "cover") {
         const op = typeof sec.overlayOpacity === "number" ? sec.overlayOpacity : 0.6;
@@ -221,6 +261,7 @@ export default function DynamicPageRenderer({
             className="dpb-hero"
             style={{ background: themeObj.bg, color: "#ffffff" }}
           >
+            {activateFreehandBtn}
             <div
               className="dpb-hero-cover"
               style={{
@@ -320,6 +361,7 @@ export default function DynamicPageRenderer({
             className="dpb-hero"
             style={{ background: themeObj.bg, color: themeObj.text, border: `1px solid ${themeObj.border}` }}
           >
+            {activateFreehandBtn}
             <div className={`dpb-hero-split${sec.layout === "split_left" ? " is-left" : ""}`}>
               {sec.layout === "split_left" ? (
                 <>
@@ -352,6 +394,7 @@ export default function DynamicPageRenderer({
             textAlign: centeredLayout ? "center" : "left"
           }}
         >
+          {activateFreehandBtn}
           <div
             style={
               centeredLayout
