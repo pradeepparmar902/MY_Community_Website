@@ -38,6 +38,43 @@ export const FREEHAND_PRESETS = {
   }
 };
 
+export function createExtraHeroImageItem(url = "", countIndex = 1) {
+  // Stagger default X position nicely: 2nd image on right (86%), 3rd center-top (50%), 4th (28%), etc.
+  const defaultSpots = [
+    { x: 86, y: 34 },
+    { x: 50, y: 34 },
+    { x: 26, y: 34 },
+    { x: 74, y: 34 }
+  ];
+  const spot = defaultSpots[(countIndex - 1) % defaultSpots.length] || { x: 80, y: 36 };
+  return {
+    id: `himg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    url,
+    x: spot.x,
+    y: spot.y,
+    w: 124,
+    h: 124,
+    radius: 50,
+    border: true,
+    fit: "cover"
+  };
+}
+
+export function normalizeExtraHeroImage(item, idx = 0) {
+  const raw = item && typeof item === "object" ? item : {};
+  return {
+    id: raw.id || `himg_idx_${idx}`,
+    url: String(raw.url || ""),
+    x: typeof raw.x === "number" ? raw.x : 85,
+    y: typeof raw.y === "number" ? raw.y : 36,
+    w: Number(raw.w) || 124,
+    h: Number(raw.h) || 124,
+    radius: typeof raw.radius === "number" ? raw.radius : 50,
+    border: raw.border !== false,
+    fit: raw.fit || "cover"
+  };
+}
+
 export function normalizeFreehandPos(rawPos, hasImage = true) {
   const base = hasImage
     ? FREEHAND_PRESETS.centered_stack.pos
@@ -82,14 +119,6 @@ export function normalizeFreehandPos(rawPos, hasImage = true) {
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
-const ELEMENT_LABELS = {
-  badge: "🏷️ Top Badge",
-  image: "🖼️ Logo / Image",
-  title: "🔤 Main Heading",
-  subtitle: "📝 Subtitle Text",
-  buttons: "🔘 Action Buttons"
-};
-
 // 8-point resize handles (4 corners + 4 width/height midpoints)
 const RESIZE_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -97,7 +126,8 @@ export default function FreehandHeroStage({
   sec,
   lang = "en",
   editable = false,
-  onUpdate = null
+  onUpdate = null,
+  onRequestAddImage = null
 }) {
   const stageRef = useRef(null);
   const dragRef = useRef(null);
@@ -107,7 +137,7 @@ export default function FreehandHeroStage({
   const [snapGuide, setSnapGuide] = useState({ x: false, y: false });
   const [cleanPreviewInEdit, setCleanPreviewInEdit] = useState(false);
 
-  // Measure actual stage width via ResizeObserver so pixel scaling works in 100% of browsers without CSS cqw issues
+  // Measure actual stage width via ResizeObserver so pixel scaling works in 100% of browsers
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -134,6 +164,10 @@ export default function FreehandHeroStage({
   const pBtn = pick(sec.primaryBtnTextEn, sec.primaryBtnTextGu);
   const sBtn = pick(sec.secondaryBtnTextEn, sec.secondaryBtnTextGu);
   const imgUrl = normalizeMediaImageUrl(sec.imageUrl);
+  const extraImages = (Array.isArray(sec.extraImages) ? sec.extraImages : [])
+    .map(normalizeExtraHeroImage)
+    .filter((it) => Boolean(normalizeMediaImageUrl(it.url)));
+
   const hasButtons = Boolean((pBtn && sec.primaryBtnUrl) || (sBtn && sec.secondaryBtnUrl));
 
   const heroH = clamp(Number(sec.freehandHeight) || 330, 180, 640);
@@ -141,32 +175,65 @@ export default function FreehandHeroStage({
   const bgCover = sec.freehandBgCover ? imgUrl : "";
   const showHandles = editable && !cleanPreviewInEdit;
 
-  // Responsive scale factor relative to 880px desktop reference width
   const responsiveScale = clamp(stageWidth / 880, 0.42, 1);
   const renderedStageH =
     stageWidth >= 760
       ? heroH
       : Math.round(clamp(heroH * responsiveScale + 44, 175, heroH));
 
-  const imgW = clamp(Number(pos.image?.w) || 124, 36, 760);
-  const imgH = clamp(Number(pos.image?.h) || 124, 36, 560);
-  const imgRadius = clamp(
-    typeof pos.image?.radius === "number" ? pos.image.radius : 50,
-    0,
-    50
-  );
-  const imgBorder = pos.image?.border !== false;
-  const imgFit = pos.image?.fit || "cover";
-
-  const renderedImgW = Math.round(imgW * responsiveScale);
-  const renderedImgH = Math.round(imgH * responsiveScale);
+  // Build unified list of all draggable foreground images (Image 1 + Extra Images 2..N)
+  const allHeroImages = [];
+  if (imgUrl && !sec.freehandBgCover) {
+    allHeroImages.push({
+      key: "image",
+      isPrimary: true,
+      label: extraImages.length > 0 ? "🖼️ Image 1" : "🖼️ Logo / Image",
+      url: imgUrl,
+      x: Number(pos.image?.x) || 50,
+      y: Number(pos.image?.y) || 42,
+      w: clamp(Number(pos.image?.w) || 124, 36, 760),
+      h: clamp(Number(pos.image?.h) || 124, 36, 560),
+      radius: clamp(typeof pos.image?.radius === "number" ? pos.image.radius : 50, 0, 50),
+      border: pos.image?.border !== false,
+      fit: pos.image?.fit || "cover"
+    });
+  }
+  extraImages.forEach((ex, idx) => {
+    const cleanUrl = normalizeMediaImageUrl(ex.url);
+    if (!cleanUrl) return;
+    const displayNum = (imgUrl && !sec.freehandBgCover ? 2 : 1) + idx;
+    allHeroImages.push({
+      key: `extra:${ex.id}`,
+      extraId: ex.id,
+      isPrimary: false,
+      label: `🖼️ Image ${displayNum}`,
+      url: cleanUrl,
+      x: Number(ex.x) || 84,
+      y: Number(ex.y) || 36,
+      w: clamp(Number(ex.w) || 124, 36, 760),
+      h: clamp(Number(ex.h) || 124, 36, 560),
+      radius: clamp(typeof ex.radius === "number" ? ex.radius : 50, 0, 50),
+      border: ex.border !== false,
+      fit: ex.fit || "cover"
+    });
+  });
 
   const badgeScale = (Number(pos.badge?.scale) || 100) / 100;
   const titleScale = (Number(pos.title?.scale) || 100) / 100;
   const subScale = (Number(pos.subtitle?.scale) || 100) / 100;
 
-  const commitPos = (key, patch) => {
+  // Helper to update either `freehandPos[key]` OR an item inside `sec.extraImages`
+  const commitItemPatch = (key, patch) => {
     if (!onUpdate) return;
+    if (String(key).startsWith("extra:")) {
+      const targetId = key.slice(6);
+      const nextExtras = (Array.isArray(sec.extraImages) ? sec.extraImages : []).map((it, idx) => {
+        const norm = normalizeExtraHeroImage(it, idx);
+        return norm.id === targetId ? { ...norm, ...patch } : norm;
+      });
+      onUpdate({ layout: "freehand", extraImages: nextExtras });
+      return;
+    }
     const nextPos = {
       ...pos,
       [key]: { ...(pos[key] || {}), ...patch }
@@ -174,7 +241,48 @@ export default function FreehandHeroStage({
     onUpdate({ layout: "freehand", freehandPos: nextPos });
   };
 
-  // Pointer drag start for moving an element freehand (mouse + touch)
+  const handleDuplicateImage = (imgEntry) => {
+    if (!onUpdate || !imgEntry) return;
+    const rawUrl = imgEntry.isPrimary
+      ? sec.imageUrl
+      : (sec.extraImages || []).find((it) => it.id === imgEntry.extraId)?.url || imgEntry.url;
+    const copy = {
+      id: `himg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      url: rawUrl,
+      x: clamp(imgEntry.x + 12, 8, 92),
+      y: clamp(imgEntry.y + 6, 8, 92),
+      w: imgEntry.w,
+      h: imgEntry.h,
+      radius: imgEntry.radius,
+      border: imgEntry.border,
+      fit: imgEntry.fit
+    };
+    const nextExtras = [...(Array.isArray(sec.extraImages) ? sec.extraImages : []), copy];
+    onUpdate({ layout: "freehand", extraImages: nextExtras });
+    setSelectedKey(`extra:${copy.id}`);
+  };
+
+  const handleRemoveSelectedImage = (imgEntry) => {
+    if (!onUpdate || !imgEntry) return;
+    if (imgEntry.isPrimary) {
+      onUpdate({ imageUrl: "" });
+      setSelectedKey(extraImages[0] ? `extra:${extraImages[0].id}` : "title");
+    } else {
+      const nextExtras = (Array.isArray(sec.extraImages) ? sec.extraImages : []).filter(
+        (it) => it?.id !== imgEntry.extraId
+      );
+      onUpdate({ extraImages: nextExtras });
+      setSelectedKey(imgUrl ? "image" : "title");
+    }
+  };
+
+  const getCoordsForKey = (key) => {
+    const imgMatch = allHeroImages.find((im) => im.key === key);
+    if (imgMatch) return imgMatch;
+    return pos[key] || { x: 50, y: 50 };
+  };
+
+  // Pointer drag start for moving ANY element (badge, any image, title, subtitle, buttons)
   const startMoveDrag = (key, e) => {
     if (!showHandles || !onUpdate || !stageRef.current) return;
     if (e.button && e.button !== 0) return;
@@ -183,7 +291,7 @@ export default function FreehandHeroStage({
     setSelectedKey(key);
     setActiveDragKey(key);
     const rect = stageRef.current.getBoundingClientRect();
-    const cur = pos[key] || { x: 50, y: 50 };
+    const cur = getCoordsForKey(key);
     dragRef.current = {
       mode: "move",
       key,
@@ -201,24 +309,24 @@ export default function FreehandHeroStage({
     }
   };
 
-  // 8-Handle Resize for Image (4 corners: nw, ne, se, sw + 4 sides: n, s, e, w)
-  const startImageHandleResize = (dir, e) => {
+  // 8-Handle Resize for ANY Image (Image 1 or Image 2..N)
+  const startImageHandleResize = (imgEntry, dir, e) => {
     if (!showHandles || !onUpdate || !stageRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    setSelectedKey("image");
-    setActiveDragKey("image");
+    setSelectedKey(imgEntry.key);
+    setActiveDragKey(imgEntry.key);
     const rect = stageRef.current.getBoundingClientRect();
     dragRef.current = {
       mode: "resize-image-8",
       dir,
-      key: "image",
+      key: imgEntry.key,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startW: imgW,
-      startH: imgH,
-      startX: Number(pos.image?.x) || 50,
-      startY: Number(pos.image?.y) || 50,
+      startW: imgEntry.w,
+      startH: imgEntry.h,
+      startX: imgEntry.x,
+      startY: imgEntry.y,
       rectW: Math.max(1, rect.width),
       rectH: Math.max(1, rect.height),
       scale: responsiveScale
@@ -230,7 +338,7 @@ export default function FreehandHeroStage({
     }
   };
 
-  // Resize handles for Text Boxes (Left/Right width handles + 4 corner font-scale handles)
+  // Resize handles for Text Boxes
   const startTextHandleResize = (key, dir, e) => {
     if (!showHandles || !onUpdate || !stageRef.current) return;
     e.preventDefault();
@@ -257,7 +365,6 @@ export default function FreehandHeroStage({
     }
   };
 
-  // Pointer drag for resizing Hero Banner height via bottom edge
   const startHeightResize = (e) => {
     if (!showHandles || !onUpdate) return;
     e.preventDefault();
@@ -299,7 +406,7 @@ export default function FreehandHeroStage({
         }
       }
       setSnapGuide({ x: snapX, y: snapY });
-      commitPos(d.key, {
+      commitItemPatch(d.key, {
         x: Math.round(nextX * 10) / 10,
         y: Math.round(nextY * 10) / 10
       });
@@ -328,7 +435,6 @@ export default function FreehandHeroStage({
         shiftYPx = -(nextH - d.startH) / 2;
       }
 
-      // Hold Shift on a corner handle to lock aspect ratio
       if (e.shiftKey && d.dir.length === 2) {
         const ratio = d.startH / Math.max(1, d.startW);
         nextH = clamp(Math.round(nextW * ratio), 36, 560);
@@ -348,7 +454,7 @@ export default function FreehandHeroStage({
         98
       );
 
-      commitPos("image", {
+      commitItemPatch(d.key, {
         w: nextW,
         h: nextH,
         x: Math.round(nextX * 10) / 10,
@@ -365,16 +471,15 @@ export default function FreehandHeroStage({
           4,
           96
         );
-        commitPos(d.key, {
+        commitItemPatch(d.key, {
           width: nextW,
           x: Math.round(nextX * 10) / 10
         });
       } else {
-        // Corner drag scales text font size up or down smoothly
         const dy = e.clientY - d.startClientY;
         const signed = d.dir.includes("s") ? dy : -dy;
         const nextScale = Math.round(clamp(d.startScale + signed * 0.45, 55, 165));
-        commitPos(d.key, { scale: nextScale });
+        commitItemPatch(d.key, { scale: nextScale });
       }
     } else if (d.mode === "resize-height") {
       const nextH = Math.round(clamp(d.startH + (e.clientY - d.startClientY), 180, 640));
@@ -395,12 +500,19 @@ export default function FreehandHeroStage({
   };
 
   const mobileStackClass = sec.freehandMobileMode === "stack" ? " is-mobile-stack" : "";
-  const selObj = pos[selectedKey] || {};
 
-  const orderedStackKeys = ["badge", "image", "title", "subtitle", "buttons"].sort(
-    (a, b) => (Number(pos[a]?.y) || 50) - (Number(pos[b]?.y) || 50)
-  );
-  const orderIndexMap = Object.fromEntries(orderedStackKeys.map((k, idx) => [k, idx + 1]));
+  // Build dynamic toolbar pills for all visible elements (Badge + All Images + Title + Subtitle + Buttons)
+  const toolbarItems = [];
+  if (badge) toolbarItems.push({ key: "badge", label: "🏷️ Top Badge" });
+  allHeroImages.forEach((im) => toolbarItems.push({ key: im.key, label: im.label }));
+  if (title) toolbarItems.push({ key: "title", label: "🔤 Main Heading" });
+  if (sub) toolbarItems.push({ key: "subtitle", label: "📝 Subtitle Text" });
+  if (hasButtons) toolbarItems.push({ key: "buttons", label: "🔘 Action Buttons" });
+
+  const selectedImageEntry = allHeroImages.find((im) => im.key === selectedKey) || null;
+  const selObj = selectedImageEntry || pos[selectedKey] || {};
+  const selectedLabel =
+    toolbarItems.find((t) => t.key === selectedKey)?.label || "Element";
 
   return (
     <div className="dpb-freehand-root">
@@ -411,16 +523,11 @@ export default function FreehandHeroStage({
             <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#9a3412" }}>
               ✋ Drag to Move • Drag Handles to Resize:
             </span>
-            {Object.entries(ELEMENT_LABELS).map(([k, lbl]) => {
-              if (k === "image" && !imgUrl) return null;
-              if (k === "badge" && !badge) return null;
-              if (k === "title" && !title) return null;
-              if (k === "subtitle" && !sub) return null;
-              if (k === "buttons" && !hasButtons) return null;
-              const isSel = selectedKey === k && !cleanPreviewInEdit;
+            {toolbarItems.map((it) => {
+              const isSel = selectedKey === it.key && !cleanPreviewInEdit;
               return (
                 <button
-                  key={k}
+                  key={it.key}
                   type="button"
                   className="dpb-mini-btn"
                   style={
@@ -430,13 +537,34 @@ export default function FreehandHeroStage({
                   }
                   onClick={() => {
                     setCleanPreviewInEdit(false);
-                    setSelectedKey(k);
+                    setSelectedKey(it.key);
                   }}
                 >
-                  {lbl}
+                  {it.label}
                 </button>
               );
             })}
+
+            {onRequestAddImage && (
+              <button
+                type="button"
+                className="dpb-mini-btn"
+                style={{
+                  background: "#0f766e",
+                  color: "#ffffff",
+                  borderColor: "#0f766e",
+                  padding: "4px 10px"
+                }}
+                onClick={() => onRequestAddImage((addedKey) => {
+                  if (addedKey) {
+                    setCleanPreviewInEdit(false);
+                    setSelectedKey(addedKey);
+                  }
+                })}
+              >
+                ➕ Add Another Image
+              </button>
+            )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -478,7 +606,7 @@ export default function FreehandHeroStage({
       {showHandles && (
         <div className="dpb-fh-subbar">
           <strong style={{ fontSize: "0.76rem", color: "#0f2d3a" }}>
-            {ELEMENT_LABELS[selectedKey] || "Element"}{" "}
+            {selectedLabel}{" "}
             <span style={{ color: "#64748b", fontWeight: 600 }}>
               (X: {Math.round(Number(selObj.x) || 50)}%, Y: {Math.round(Number(selObj.y) || 50)}%)
             </span>
@@ -488,66 +616,84 @@ export default function FreehandHeroStage({
             <button
               type="button"
               className="dpb-mini-btn"
-              onClick={() => commitPos(selectedKey, { x: 50 })}
+              onClick={() => commitItemPatch(selectedKey, { x: 50 })}
               title="Center horizontally"
             >
               ⬌ Center X
             </button>
 
-            {selectedKey === "image" && imgUrl && (
+            {selectedImageEntry && (
               <>
                 <label className="dpb-fh-inline-ctrl">
-                  Width: <strong>{imgW}px</strong>
+                  Width: <strong>{selectedImageEntry.w}px</strong>
                   <input
                     type="range"
                     min={40}
                     max={520}
-                    value={imgW}
-                    onChange={(e) => commitPos("image", { w: Number(e.target.value) })}
+                    value={selectedImageEntry.w}
+                    onChange={(e) =>
+                      commitItemPatch(selectedImageEntry.key, { w: Number(e.target.value) })
+                    }
                   />
                 </label>
                 <label className="dpb-fh-inline-ctrl">
-                  Height: <strong>{imgH}px</strong>
+                  Height: <strong>{selectedImageEntry.h}px</strong>
                   <input
                     type="range"
                     min={40}
                     max={440}
-                    value={imgH}
-                    onChange={(e) => commitPos("image", { h: Number(e.target.value) })}
+                    value={selectedImageEntry.h}
+                    onChange={(e) =>
+                      commitItemPatch(selectedImageEntry.key, { h: Number(e.target.value) })
+                    }
                   />
                 </label>
                 <label className="dpb-fh-inline-ctrl">
-                  Corner: <strong>{imgRadius}%</strong>
+                  Corner: <strong>{selectedImageEntry.radius}%</strong>
                   <input
                     type="range"
                     min={0}
                     max={50}
-                    value={imgRadius}
-                    onChange={(e) => commitPos("image", { radius: Number(e.target.value) })}
+                    value={selectedImageEntry.radius}
+                    onChange={(e) =>
+                      commitItemPatch(selectedImageEntry.key, { radius: Number(e.target.value) })
+                    }
                   />
                 </label>
                 <div style={{ display: "inline-flex", gap: 3 }}>
                   <button
                     type="button"
                     className="dpb-mini-btn"
-                    style={imgRadius === 0 ? { background: "#0f2d3a", color: "#fff" } : undefined}
-                    onClick={() => commitPos("image", { radius: 0 })}
+                    style={
+                      selectedImageEntry.radius === 0
+                        ? { background: "#0f2d3a", color: "#fff" }
+                        : undefined
+                    }
+                    onClick={() => commitItemPatch(selectedImageEntry.key, { radius: 0 })}
                   >
                     ▢ Square
                   </button>
                   <button
                     type="button"
                     className="dpb-mini-btn"
-                    style={imgRadius > 0 && imgRadius < 50 ? { background: "#0f2d3a", color: "#fff" } : undefined}
-                    onClick={() => commitPos("image", { radius: 14 })}
+                    style={
+                      selectedImageEntry.radius > 0 && selectedImageEntry.radius < 50
+                        ? { background: "#0f2d3a", color: "#fff" }
+                        : undefined
+                    }
+                    onClick={() => commitItemPatch(selectedImageEntry.key, { radius: 14 })}
                   >
                     ▢ Rounded
                   </button>
                   <button
                     type="button"
                     className="dpb-mini-btn"
-                    style={imgRadius === 50 ? { background: "#0f2d3a", color: "#fff" } : undefined}
-                    onClick={() => commitPos("image", { radius: 50 })}
+                    style={
+                      selectedImageEntry.radius === 50
+                        ? { background: "#0f2d3a", color: "#fff" }
+                        : undefined
+                    }
+                    onClick={() => commitItemPatch(selectedImageEntry.key, { radius: 50 })}
                   >
                     ◯ Circle
                   </button>
@@ -555,20 +701,41 @@ export default function FreehandHeroStage({
                 <label className="dpb-fh-inline-ctrl" style={{ cursor: "pointer" }}>
                   <input
                     type="checkbox"
-                    checked={imgBorder}
-                    onChange={(e) => commitPos("image", { border: e.target.checked })}
+                    checked={selectedImageEntry.border}
+                    onChange={(e) =>
+                      commitItemPatch(selectedImageEntry.key, { border: e.target.checked })
+                    }
                   />
                   Border Ring
                 </label>
                 <select
                   className="dpb-select"
                   style={{ padding: "3px 7px", fontSize: "0.74rem", width: "auto" }}
-                  value={imgFit}
-                  onChange={(e) => commitPos("image", { fit: e.target.value })}
+                  value={selectedImageEntry.fit}
+                  onChange={(e) =>
+                    commitItemPatch(selectedImageEntry.key, { fit: e.target.value })
+                  }
                 >
                   <option value="cover">Fill Box (Crop)</option>
                   <option value="contain">Show Full Image</option>
                 </select>
+                <button
+                  type="button"
+                  className="dpb-mini-btn"
+                  title="Duplicate this image on the Hero"
+                  onClick={() => handleDuplicateImage(selectedImageEntry)}
+                >
+                  📋 Duplicate
+                </button>
+                <button
+                  type="button"
+                  className="dpb-mini-btn"
+                  style={{ color: "#b91c1c" }}
+                  title="Remove this image from Hero"
+                  onClick={() => handleRemoveSelectedImage(selectedImageEntry)}
+                >
+                  🗑️ Remove
+                </button>
               </>
             )}
 
@@ -581,7 +748,7 @@ export default function FreehandHeroStage({
                     min={18}
                     max={96}
                     value={selObj.width || 74}
-                    onChange={(e) => commitPos(selectedKey, { width: Number(e.target.value) })}
+                    onChange={(e) => commitItemPatch(selectedKey, { width: Number(e.target.value) })}
                   />
                 </label>
                 <label className="dpb-fh-inline-ctrl">
@@ -591,7 +758,7 @@ export default function FreehandHeroStage({
                     min={55}
                     max={165}
                     value={selObj.scale || 100}
-                    onChange={(e) => commitPos(selectedKey, { scale: Number(e.target.value) })}
+                    onChange={(e) => commitItemPatch(selectedKey, { scale: Number(e.target.value) })}
                   />
                 </label>
                 <div style={{ display: "inline-flex", gap: 3 }}>
@@ -605,7 +772,7 @@ export default function FreehandHeroStage({
                           ? { background: "#0f2d3a", color: "#fff" }
                           : undefined
                       }
-                      onClick={() => commitPos(selectedKey, { align: al })}
+                      onClick={() => commitItemPatch(selectedKey, { align: al })}
                     >
                       {al === "left" ? "⬅ Left" : al === "center" ? "⬌ Center" : "➡ Right"}
                     </button>
@@ -622,7 +789,7 @@ export default function FreehandHeroStage({
                   min={70}
                   max={155}
                   value={selObj.scale || 100}
-                  onChange={(e) => commitPos("badge", { scale: Number(e.target.value) })}
+                  onChange={(e) => commitItemPatch("badge", { scale: Number(e.target.value) })}
                 />
               </label>
             )}
@@ -683,7 +850,7 @@ export default function FreehandHeroStage({
               style={{
                 left: `${pos.badge.x}%`,
                 top: `${pos.badge.y}%`,
-                order: orderIndexMap.badge,
+                order: Math.round(pos.badge.y),
                 zIndex: 4
               }}
               onPointerDown={(e) => startMoveDrag("badge", e)}
@@ -708,78 +875,85 @@ export default function FreehandHeroStage({
             </div>
           )}
 
-          {/* 2. DRAGGABLE LOGO / HERO IMAGE WITH 8 RESIZE HANDLES (4 CORNERS + 4 WIDTH/HEIGHT SIDES) */}
-          {imgUrl && !sec.freehandBgCover && (
-            <div
-              className={`dpb-fh-item is-image-item${
-                showHandles && selectedKey === "image" ? " is-selected" : ""
-              }${activeDragKey === "image" ? " is-dragging" : ""}`}
-              style={{
-                left: `${pos.image.x}%`,
-                top: `${pos.image.y}%`,
-                order: orderIndexMap.image,
-                zIndex: 3
-              }}
-              onPointerDown={(e) => startMoveDrag("image", e)}
-              onPointerMove={handlePointerMove}
-              onPointerUp={endPointerDrag}
-              onPointerCancel={endPointerDrag}
-              onDragStart={(e) => e.preventDefault()}
-            >
+          {/* 2. ALL DRAGGABLE HERO IMAGES (IMAGE 1 + EXTRA IMAGES 2..N) WITH 8 RESIZE HANDLES EACH */}
+          {allHeroImages.map((imgEntry) => {
+            const rW = Math.round(imgEntry.w * responsiveScale);
+            const rH = Math.round(imgEntry.h * responsiveScale);
+            const isSel = showHandles && selectedKey === imgEntry.key;
+            const isDrag = activeDragKey === imgEntry.key;
+            return (
               <div
-                className="dpb-fh-logo"
+                key={imgEntry.key}
+                className={`dpb-fh-item is-image-item${isSel ? " is-selected" : ""}${
+                  isDrag ? " is-dragging" : ""
+                }`}
                 style={{
-                  width: `${renderedImgW}px`,
-                  height: `${renderedImgH}px`
+                  left: `${imgEntry.x}%`,
+                  top: `${imgEntry.y}%`,
+                  order: Math.round(imgEntry.y),
+                  zIndex: isSel ? 6 : 3
                 }}
+                onPointerDown={(e) => startMoveDrag(imgEntry.key, e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={endPointerDrag}
+                onPointerCancel={endPointerDrag}
+                onDragStart={(e) => e.preventDefault()}
               >
                 <div
-                  className="dpb-fh-logo-frame"
+                  className="dpb-fh-logo"
                   style={{
-                    borderRadius: `${imgRadius}%`,
-                    border: imgBorder ? "3px solid rgba(255, 255, 255, 0.88)" : "none",
-                    boxShadow: imgBorder ? "0 10px 26px rgba(0, 0, 0, 0.28)" : "none"
+                    width: `${rW}px`,
+                    height: `${rH}px`
                   }}
                 >
-                  <img
-                    src={imgUrl}
-                    alt={title || "Hero"}
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
+                  <div
+                    className="dpb-fh-logo-frame"
                     style={{
-                      objectFit: imgFit,
-                      objectPosition: imgFit === "contain" ? "center" : "top center"
+                      borderRadius: `${imgEntry.radius}%`,
+                      border: imgEntry.border ? "3px solid rgba(255, 255, 255, 0.88)" : "none",
+                      boxShadow: imgEntry.border ? "0 10px 26px rgba(0, 0, 0, 0.28)" : "none"
                     }}
-                  />
-                </div>
-
-                {/* 8 RESIZE HANDLES: 4 CORNERS (NW, NE, SE, SW) + 4 SIDES (N, S, E, W) */}
-                {showHandles && selectedKey === "image" &&
-                  RESIZE_HANDLES.map((dir) => (
-                    <span
-                      key={dir}
-                      className={`dpb-fh-handle handle-${dir}`}
-                      title={
-                        dir.length === 2
-                          ? "Drag corner to resize Width & Height (hold Shift to lock ratio)"
-                          : dir === "e" || dir === "w"
-                            ? "Drag side to increase/decrease Width"
-                            : "Drag top/bottom to increase/decrease Height"
-                      }
-                      onPointerDown={(e) => startImageHandleResize(dir, e)}
-                      onPointerMove={handlePointerMove}
-                      onPointerUp={endPointerDrag}
-                      onPointerCancel={endPointerDrag}
+                  >
+                    <img
+                      src={imgEntry.url}
+                      alt={imgEntry.label}
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
+                      style={{
+                        objectFit: imgEntry.fit,
+                        objectPosition: imgEntry.fit === "contain" ? "center" : "top center"
+                      }}
                     />
-                  ))}
+                  </div>
+
+                  {/* 8 RESIZE HANDLES: 4 CORNERS + 4 WIDTH/HEIGHT SIDES */}
+                  {isSel &&
+                    RESIZE_HANDLES.map((dir) => (
+                      <span
+                        key={dir}
+                        className={`dpb-fh-handle handle-${dir}`}
+                        title={
+                          dir.length === 2
+                            ? "Drag corner to resize Width & Height (hold Shift to lock ratio)"
+                            : dir === "e" || dir === "w"
+                              ? "Drag side to increase/decrease Width"
+                              : "Drag top/bottom to increase/decrease Height"
+                        }
+                        onPointerDown={(e) => startImageHandleResize(imgEntry, dir, e)}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={endPointerDrag}
+                        onPointerCancel={endPointerDrag}
+                      />
+                    ))}
+                </div>
+                {showHandles && isDrag && (
+                  <span className="dpb-fh-coords">
+                    {imgEntry.w}×{imgEntry.h}px • Corner {imgEntry.radius}%
+                  </span>
+                )}
               </div>
-              {showHandles && activeDragKey === "image" && (
-                <span className="dpb-fh-coords">
-                  {imgW}×{imgH}px • Corner {imgRadius}%
-                </span>
-              )}
-            </div>
-          )}
+            );
+          })}
 
           {/* 3. DRAGGABLE MAIN HEADING WITH WIDTH & CORNER FONT HANDLES */}
           {title && (
@@ -792,7 +966,7 @@ export default function FreehandHeroStage({
                 top: `${pos.title.y}%`,
                 width: `${clamp(Number(pos.title.width) || 76, 18, 96)}%`,
                 textAlign: pos.title.align || "center",
-                order: orderIndexMap.title,
+                order: Math.round(pos.title.y),
                 zIndex: 4
               }}
               onPointerDown={(e) => startMoveDrag("title", e)}
@@ -844,7 +1018,7 @@ export default function FreehandHeroStage({
                 top: `${pos.subtitle.y}%`,
                 width: `${clamp(Number(pos.subtitle.width) || 74, 18, 96)}%`,
                 textAlign: pos.subtitle.align || "center",
-                order: orderIndexMap.subtitle,
+                order: Math.round(pos.subtitle.y),
                 zIndex: 4
               }}
               onPointerDown={(e) => startMoveDrag("subtitle", e)}
@@ -895,7 +1069,7 @@ export default function FreehandHeroStage({
               style={{
                 left: `${pos.buttons.x}%`,
                 top: `${pos.buttons.y}%`,
-                order: orderIndexMap.buttons,
+                order: Math.round(pos.buttons.y),
                 zIndex: 5
               }}
               onPointerDown={(e) => startMoveDrag("buttons", e)}

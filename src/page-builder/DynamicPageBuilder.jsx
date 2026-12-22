@@ -3,7 +3,10 @@ import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import "./pageBuilder.css";
 import DynamicPageRenderer from "./DynamicPageRenderer";
-import FreehandHeroStage, { FREEHAND_PRESETS } from "./FreehandHeroStage";
+import FreehandHeroStage, {
+  createExtraHeroImageItem,
+  FREEHAND_PRESETS
+} from "./FreehandHeroStage";
 import PortalLinkSettings from "../components/PortalLinkSettings";
 import {
   fetchMainSiteConfig,
@@ -466,6 +469,39 @@ export default function DynamicPageBuilder({
       [m.name, m.category, m.title].filter(Boolean).some((v) => String(v).toLowerCase().includes(q))
     );
   }, [mainConfig?.mediaLibrary, mediaSearch]);
+
+  const appendHeroImageUrl = (secId, url, onAddedCb = null) => {
+    if (!url) return;
+    let selectedAddedKey = "image";
+    updateSection(secId, (prevSec) => {
+      if (!prevSec.imageUrl) {
+        selectedAddedKey = "image";
+        return {
+          ...prevSec,
+          layout: "freehand",
+          imageUrl: url
+        };
+      }
+      const existing = Array.isArray(prevSec.extraImages) ? prevSec.extraImages : [];
+      const newItem = createExtraHeroImageItem(url, existing.length + 1);
+      selectedAddedKey = `extra:${newItem.id}`;
+      return {
+        ...prevSec,
+        layout: "freehand",
+        extraImages: [...existing, newItem]
+      };
+    });
+    if (typeof onAddedCb === "function") {
+      setTimeout(() => onAddedCb(selectedAddedKey), 0);
+    }
+  };
+
+  const openMediaPickerForExtraHeroImage = (sec, onAddedCb = null) => {
+    if (!sec) return;
+    setMediaPickerCb(() => (pickedUrl) => {
+      appendHeroImageUrl(sec.id, pickedUrl, onAddedCb);
+    });
+  };
 
   // Helper UI widget for picking from Media Library OR Direct Upload
   const renderImageControl = (currentUrl, uploadKey, onUrlChange) => {
@@ -1249,11 +1285,91 @@ export default function DynamicPageBuilder({
                                   </div>
                                 </div>
 
-                                <div className="dpb-field">
-                                  <label>Hero Image (Works on Centered, Cover &amp; Split Hero Layouts)</label>
-                                  {renderImageControl(sec.imageUrl, `hero_${sec.id}`, (url) =>
-                                    updateSection(sec.id, { imageUrl: url })
-                                  )}
+                                <div
+                                  className="dpb-field"
+                                  style={{
+                                    background: "#f8fafc",
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: 12,
+                                    padding: 12,
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: 10
+                                  }}
+                                >
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                    <label style={{ margin: 0 }}>
+                                      🖼️ Hero Images — Add 1 or Multiple Logos / Portraits ({(sec.imageUrl ? 1 : 0) + (sec.extraImages || []).length})
+                                    </label>
+                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                      <button
+                                        type="button"
+                                        className="dpb-mini-btn"
+                                        style={{ background: "#0f766e", color: "#fff", borderColor: "#0f766e", padding: "5px 10px" }}
+                                        onClick={() => openMediaPickerForExtraHeroImage(sec)}
+                                      >
+                                        ➕ Add Image from Media Library
+                                      </button>
+                                      <label
+                                        className="dpb-mini-btn"
+                                        style={{ background: "#1d4ed8", color: "#fff", borderColor: "#1d4ed8", padding: "5px 10px" }}
+                                      >
+                                        {uploadingKey === `hero_add_${sec.id}` ? "⏳ Uploading..." : "📤 Upload Another Image"}
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          style={{ display: "none" }}
+                                          disabled={Boolean(uploadingKey)}
+                                          onChange={(e) =>
+                                            handleDirectUpload(
+                                              e.target.files?.[0],
+                                              `hero_add_${sec.id}`,
+                                              "image",
+                                              (uploadedUrl) => appendHeroImageUrl(sec.id, uploadedUrl)
+                                            )
+                                          }
+                                        />
+                                      </label>
+                                    </div>
+                                  </div>
+
+                                  {/* Primary Image #1 */}
+                                  <div>
+                                    <div style={{ fontSize: "0.73rem", fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                                      Image #1 (Primary Logo / Photo)
+                                    </div>
+                                    {renderImageControl(sec.imageUrl, `hero_${sec.id}`, (url) =>
+                                      updateSection(sec.id, { imageUrl: url })
+                                    )}
+                                  </div>
+
+                                  {/* Additional Hero Images #2, #3, ... */}
+                                  {(Array.isArray(sec.extraImages) ? sec.extraImages : []).map((ex, exIdx) => (
+                                    <div key={ex.id || exIdx} style={{ paddingTop: 8, borderTop: "1px dashed #cbd5e1" }}>
+                                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                                        <span style={{ fontSize: "0.73rem", fontWeight: 700, color: "#0f766e" }}>
+                                          Image #{exIdx + 2} (Freehand Draggable &amp; Resizable)
+                                        </span>
+                                      </div>
+                                      {renderImageControl(
+                                        ex.url,
+                                        `hero_extra_${sec.id}_${ex.id}`,
+                                        (newUrl) => {
+                                          if (!newUrl) {
+                                            updateSection(sec.id, {
+                                              extraImages: (sec.extraImages || []).filter((it) => it.id !== ex.id)
+                                            });
+                                          } else {
+                                            updateSection(sec.id, {
+                                              extraImages: (sec.extraImages || []).map((it) =>
+                                                it.id === ex.id ? { ...it, url: newUrl } : it
+                                              )
+                                            });
+                                          }
+                                        }
+                                      )}
+                                    </div>
+                                  ))}
                                 </div>
 
                                 {sec.imageUrl && (!sec.layout || sec.layout === "centered") && (
@@ -1348,6 +1464,9 @@ export default function DynamicPageBuilder({
                                       lang={previewLang}
                                       editable
                                       onUpdate={(patch) => updateSection(sec.id, patch)}
+                                      onRequestAddImage={(onAdded) =>
+                                        openMediaPickerForExtraHeroImage(sec, onAdded)
+                                      }
                                     />
                                   </div>
                                 )}
@@ -2348,6 +2467,9 @@ export default function DynamicPageBuilder({
                   previewPage={activePage}
                   lang={previewLang}
                   onUpdateSection={(secId, patch) => updateSection(secId, patch)}
+                  onRequestAddHeroImage={(heroSec, onAdded) =>
+                    openMediaPickerForExtraHeroImage(heroSec, onAdded)
+                  }
                 />
               </div>
             )}

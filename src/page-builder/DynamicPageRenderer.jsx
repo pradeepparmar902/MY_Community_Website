@@ -42,7 +42,8 @@ export default function DynamicPageRenderer({
   lang = "en",
   onBack = null,
   onOpenBuilder = null,
-  onUpdateSection = null
+  onUpdateSection = null,
+  onRequestAddHeroImage = null
 }) {
   const [store, setStore] = useState({ pages: [] });
   const [loading, setLoading] = useState(!previewPage);
@@ -229,6 +230,11 @@ export default function DynamicPageRenderer({
             onUpdate={
               isStudioPreviewEditable ? (patch) => onUpdateSection(sec.id, patch) : null
             }
+            onRequestAddImage={
+              isStudioPreviewEditable && onRequestAddHeroImage
+                ? (onAdded) => onRequestAddHeroImage(sec, onAdded)
+                : null
+            }
           />
         );
       }
@@ -413,18 +419,38 @@ export default function DynamicPageRenderer({
             }
           >
             {badge && <div className="dpb-hero-badge">{badge}</div>}
-            {imgUrl && (
+            {(imgUrl || (Array.isArray(sec.extraImages) && sec.extraImages.length > 0)) && (
               <div
                 className={`dpb-hero-centered-media shape-${heroShape}`}
-                style={!centeredLayout ? { justifyContent: "flex-start" } : undefined}
+                style={{
+                  gap: 14,
+                  flexWrap: "wrap",
+                  justifyContent: centeredLayout ? "center" : "flex-start"
+                }}
               >
-                <img
-                  src={imgUrl}
-                  alt={title || "Hero"}
-                  draggable={false}
-                  onDragStart={(e) => e.preventDefault()}
-                  style={{ cursor: "default" }}
-                />
+                {imgUrl && (
+                  <img
+                    src={imgUrl}
+                    alt={title || "Hero"}
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
+                    style={{ cursor: "default" }}
+                  />
+                )}
+                {(Array.isArray(sec.extraImages) ? sec.extraImages : []).map((ex, i) => {
+                  const exUrl = normalizeMediaImageUrl(ex?.url);
+                  if (!exUrl) return null;
+                  return (
+                    <img
+                      key={ex.id || i}
+                      src={exUrl}
+                      alt={title || `Hero ${i + 2}`}
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
+                      style={{ cursor: "default" }}
+                    />
+                  );
+                })}
               </div>
             )}
             {title && <h1 className="dpb-hero-title">{title}</h1>}
