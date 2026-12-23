@@ -38,6 +38,7 @@ export default function MasterDataAndFormBuilder({
   const [statusMsg, setStatusMsg] = useState("");
   const [guDraftMap, setGuDraftMap] = useState({});
   const [autoFillingGu, setAutoFillingGu] = useState("");
+  const [translatingRowKey, setTranslatingRowKey] = useState("");
 
   // Create new custom Master List / Upload new Support CSV-Excel Table modals
   const [showNewMasterBox, setShowNewMasterBox] = useState(false);
@@ -56,6 +57,30 @@ export default function MasterDataAndFormBuilder({
     () => (Array.isArray(masterTables?.__deletedBuiltInKeys) ? masterTables.__deletedBuiltInKeys : []),
     [masterTables]
   );
+
+  const hiddenMasterKeys = useMemo(
+    () => (Array.isArray(masterTables?.__hiddenKeys) ? masterTables.__hiddenKeys : []),
+    [masterTables]
+  );
+
+  const handleToggleHideMasterTable = async (key) => {
+    if (!key || !onSaveMasterTables) return;
+    const isCurrentlyHidden = hiddenMasterKeys.includes(key);
+    const nextHidden = isCurrentlyHidden
+      ? hiddenMasterKeys.filter((k) => k !== key)
+      : [...hiddenMasterKeys, key];
+    const nextMT = {
+      ...masterTables,
+      __hiddenKeys: nextHidden
+    };
+    await onSaveMasterTables(nextMT, masterData);
+    const label = getMasterDisplay(key).label;
+    flashMsg(
+      isCurrentlyHidden
+        ? `👁️ Unhidden "${label}" — dropdown is now visible on Submit Biodata form!`
+        : `🙈 Hidden "${label}" — dropdown is now hidden on Submit Biodata form!`
+    );
+  };
 
   const allMasterKeys = useMemo(() => {
     const deletedSet = new Set(deletedBuiltInKeys);
@@ -233,11 +258,36 @@ export default function MasterDataAndFormBuilder({
       .filter(Boolean);
     if (!rawItems.length) return;
     const currentVals = Array.isArray(masterData?.[activeMasterKey]) ? masterData[activeMasterKey] : [];
+    const existingSet = new Set(currentVals.map((v) => String(v || "").trim().toUpperCase()));
+    const newlyAdded = rawItems.filter((v) => !existingSet.has(v.toUpperCase()));
     const merged = dedupeSortedList([...currentVals, ...rawItems]);
     const added = merged.length - currentVals.length;
-    await onSaveMasterData({ ...masterData, [activeMasterKey]: merged });
+    const nextMasterData = { ...masterData, [activeMasterKey]: merged };
+
+    // Auto-translate newly added values into Gujarati immediately
+    if (newlyAdded.length > 0 && onSaveMasterTables) {
+      const nextForKey = { ...(masterTables?.__gujarati?.[activeMasterKey] || {}) };
+      for (const item of newlyAdded) {
+        if (!nextForKey[item.toUpperCase()]) {
+          try {
+            const gu = await translateMatrimonyText(item, "gu", "en");
+            if (gu) nextForKey[item.toUpperCase()] = gu;
+          } catch {}
+        }
+      }
+      const nextMT = {
+        ...masterTables,
+        __gujarati: {
+          ...(masterTables?.__gujarati || {}),
+          [activeMasterKey]: nextForKey
+        }
+      };
+      await onSaveMasterTables(nextMT, nextMasterData);
+    } else {
+      await onSaveMasterData(nextMasterData);
+    }
     setNewValueInput("");
-    flashMsg(added > 0 ? `Added ${added} unique value(s)!` : "Value(s) already exist.");
+    flashMsg(added > 0 ? `✅ Added ${added} unique value(s) with Gujarati translation!` : "Value(s) already exist.");
   };
 
   const handleAddMultiColRow = async (e) => {
@@ -520,6 +570,27 @@ export default function MasterDataAndFormBuilder({
     flashMsg(`Saved Gujarati label for "${primaryVal}"!`);
   };
 
+  const handleTranslateSingleRow = async (primaryVal, currentDraft = "") => {
+    if (!activeMasterKey || !onSaveMasterTables) return;
+    const keyUpper = String(primaryVal || "").trim().toUpperCase();
+    if (!keyUpper) return;
+    // If user typed Latin/English text inside the Gujarati box, translate that; otherwise translate the primary English value
+    const draftClean = String(currentDraft || "").trim();
+    const sourceText = draftClean && /^[A-Za-z0-9\s.,'()-]+$/.test(draftClean) ? draftClean : primaryVal;
+    setTranslatingRowKey(keyUpper);
+    try {
+      const gu = await translateMatrimonyText(sourceText, "gu", "en");
+      if (gu) {
+        setGuDraftMap((prev) => ({ ...prev, [keyUpper]: gu }));
+        await handleSaveSingleGujarati(primaryVal, gu);
+      } else {
+        flashMsg(`⚠️ Could not auto-translate "${sourceText}". You can type Gujarati directly.`);
+      }
+    } finally {
+      setTranslatingRowKey("");
+    }
+  };
+
   const handleAutoFillMissingGujarati = async () => {
     if (!activeMasterKey || !activeTableObj || !onSaveMasterTables) return;
     const pCol = activeTableObj.primaryColumn;
@@ -656,6 +727,27 @@ export default function MasterDataAndFormBuilder({
           </div>
 
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            {activeMasterKey && onSaveMasterTables && (
+              <button
+                type="button"
+                className="mat-btn mat-btn-outline mat-btn-sm"
+                style={{
+                  borderColor: hiddenMasterKeys.includes(activeMasterKey) ? "#DC2626" : "#15803D",
+                  color: hiddenMasterKeys.includes(activeMasterKey) ? "#B91C1C" : "#15803D",
+                  background: hiddenMasterKeys.includes(activeMasterKey) ? "#FEF2F2" : "#F0FDF4",
+                  fontWeight: 700
+                }}
+                disabled={saving}
+                onClick={() => handleToggleHideMasterTable(activeMasterKey)}
+                title={
+                  hiddenMasterKeys.includes(activeMasterKey)
+                    ? "Click to Unhide this dropdown on the front-side Submit Biodata form"
+                    : "Click to Hide this dropdown on the front-side Submit Biodata form"
+                }
+              >
+                {hiddenMasterKeys.includes(activeMasterKey) ? "🙈 Hidden (Click to Unhide)" : "👁️ Visible (Hide)"}
+              </button>
+            )}
             {onRefresh && (
               <button
                 type="button"
@@ -872,23 +964,37 @@ export default function MasterDataAndFormBuilder({
                       ))}
                       {activeMasterKey && (
                         <td>
-                          <input
-                            type="text"
-                            className="mat-input"
-                            style={{ padding: "5px 8px", fontSize: "0.82rem", borderColor: guCurrent ? "#86EFAC" : "#FCD34D" }}
-                            placeholder="ગુજરાતી લખો..."
-                            value={guCurrent}
-                            onChange={(e) =>
-                              setGuDraftMap((prev) => ({ ...prev, [pKeyUpper]: e.target.value }))
-                            }
-                            onBlur={() => handleSaveSingleGujarati(pVal, guCurrent)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                e.currentTarget.blur();
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <input
+                              type="text"
+                              className="mat-input"
+                              style={{ flex: 1, minWidth: 140, padding: "5px 8px", fontSize: "0.82rem", borderColor: guCurrent ? "#86EFAC" : "#FCD34D" }}
+                              placeholder="ગુજરાતી લખો..."
+                              value={guCurrent}
+                              onChange={(e) =>
+                                setGuDraftMap((prev) => ({ ...prev, [pKeyUpper]: e.target.value }))
                               }
-                            }}
-                          />
+                              onBlur={() => handleSaveSingleGujarati(pVal, guCurrent)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                            />
+                            {onSaveMasterTables && (
+                              <button
+                                type="button"
+                                className="mat-btn mat-btn-outline mat-btn-sm"
+                                style={{ padding: "4px 8px", fontSize: "0.74rem", borderColor: "#0D9488", color: "#0F766E", whiteSpace: "nowrap" }}
+                                disabled={translatingRowKey === pKeyUpper || Boolean(autoFillingGu)}
+                                onClick={() => handleTranslateSingleRow(pVal, guCurrent)}
+                                title={`Auto-translate "${pVal}" into Gujarati`}
+                              >
+                                {translatingRowKey === pKeyUpper ? "⏳" : "🌐"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                       <td>
@@ -1158,40 +1264,99 @@ export default function MasterDataAndFormBuilder({
               const rowCount = (tblView.rows || []).length;
               const colCount = (tblView.columns || []).length;
               const isSelected = openedWorkspace?.kind === "master" && openedWorkspace.key === key;
+              const isHidden = hiddenMasterKeys.includes(key);
 
               return (
-                <button
+                <div
                   key={key}
-                  type="button"
                   onClick={() => {
                     setOpenedWorkspace({ kind: "master", key });
                     setTableSearch("");
                     setRowDraft({});
                   }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setOpenedWorkspace({ kind: "master", key });
+                      setTableSearch("");
+                      setRowDraft({});
+                    }
+                  }}
                   style={{
                     textAlign: "left",
                     width: "100%",
-                    background: isSelected ? "#FFFBEB" : "#FFFFFF",
-                    border: isSelected ? "2px solid #D97706" : "1px solid #CBD5E1",
+                    background: isHidden ? "#F1F5F9" : isSelected ? "#FFFBEB" : "#FFFFFF",
+                    border: isSelected
+                      ? "2px solid #D97706"
+                      : isHidden
+                      ? "1px dashed #94A3B8"
+                      : "1px solid #CBD5E1",
                     borderRadius: 10,
-                    padding: "9px 11px",
+                    padding: "8px 10px",
                     cursor: "pointer",
-                    fontFamily: "inherit"
+                    fontFamily: "inherit",
+                    opacity: isHidden ? 0.78 : 1
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <span style={{ fontWeight: 700, fontSize: "0.83rem", color: isSelected ? "#92400E" : "#0D4B5E" }}>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        fontSize: "0.82rem",
+                        color: isHidden ? "#64748B" : isSelected ? "#92400E" : "#0D4B5E",
+                        textDecoration: isHidden ? "line-through" : "none",
+                        flex: 1,
+                        minWidth: 0
+                      }}
+                    >
                       {meta.icon} {meta.label}
                     </span>
-                    <span className="mat-badge male">{rowCount}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                      <span className="mat-badge male">{rowCount}</span>
+                      {onSaveMasterTables && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleHideMasterTable(key);
+                          }}
+                          title={
+                            isHidden
+                              ? `Unhide "${meta.label}" dropdown on front-side form`
+                              : `Hide "${meta.label}" dropdown on front-side form`
+                          }
+                          style={{
+                            border: isHidden ? "1px solid #DC2626" : "1px solid #CBD5E1",
+                            background: isHidden ? "#FEF2F2" : "#F8FAFC",
+                            color: isHidden ? "#B91C1C" : "#0F766E",
+                            borderRadius: 6,
+                            padding: "2px 6px",
+                            fontSize: "0.7rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            lineHeight: 1.2
+                          }}
+                        >
+                          {isHidden ? "🙈 Show" : "👁️ Hide"}
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {isHidden && (
+                    <div style={{ fontSize: "0.68rem", color: "#B91C1C", marginTop: 2, fontWeight: 700 }}>
+                      Hidden on Submit Biodata form
+                    </div>
+                  )}
                   {colCount > 1 && (
                     <div style={{ fontSize: "0.7rem", color: "#15803D", marginTop: 2, fontWeight: 600 }}>
                       {colCount} cols: {tblView.primaryColumn} →{" "}
                       {tblView.columns.filter((c) => c !== tblView.primaryColumn).join(", ")}
                     </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>

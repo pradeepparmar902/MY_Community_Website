@@ -3,6 +3,7 @@ import "./matrimony.css";
 import { MATRIMONY_TRANSLATIONS } from "./translations";
 import MultiSelectFilter from "./MultiSelectFilter";
 import MasterDataAndFormBuilder from "./MasterDataAndFormBuilder";
+import MatchProposalsTracker from "./MatchProposalsTracker";
 import ColumnHeaderFilter, { ActiveTableFiltersBar, useTableFilterSort } from "./ColumnHeaderFilter";
 import { UserLoginModal } from "../CharitableTrust";
 import PortalTeamView from "../components/PortalTeamView";
@@ -31,7 +32,12 @@ import {
   loadMatrimonyData,
   openProposedMatchesWhatsAppText,
   saveMatrimonyData,
+  sendSubmittedBiodataToUserWhatsApp,
+  shareOrSendProposedMatchesImage,
   shareOrSendProposedMatchesPdf,
+  shareSingleBiodataImage,
+  shareSingleBiodataPdf,
+  shareSingleBiodataWhatsAppText,
   signInMatrimonyAdmin,
   signOutMatrimonyAdmin,
   translateMatrimonyText,
@@ -222,12 +228,13 @@ const getSubFieldDisplayLabel = (subCfg, lang = "en") => {
   return subCfg?.label || "";
 };
 
-// Reusable Master-Data-powered Dropdown with optional Admin-controlled "Other" free-text input
+// Reusable Searchable Master-Data-powered Dropdown with optional Admin-controlled "Other" free-text input
 function MasterSelectInput({
   value,
   onChange,
   options = [],
   required = false,
+  hasError = false,
   placeholder = "Select...",
   allowOther = false,
   lang = "en",
@@ -244,10 +251,48 @@ function MasterSelectInput({
     : list.find((opt) => opt.toLowerCase() === cleanVal.toLowerCase()) || "";
   const isInList = !cleanVal || Boolean(matchedOption);
   const [otherSelected, setOtherSelected] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   useEffect(() => {
     if (!allowOther && otherSelected) setOtherSelected(false);
   }, [allowOther, otherSelected]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("touchstart", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("touchstart", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && searchInputRef.current) {
+      setTimeout(() => {
+        try {
+          searchInputRef.current?.focus();
+        } catch {}
+      }, 20);
+    }
+  }, [open]);
 
   const showFreeBox = allowOther && (otherSelected || isExplicitOther || (!isInList && cleanVal !== ""));
   const tr = MATRIMONY_TRANSLATIONS[lang] || MATRIMONY_TRANSLATIONS.en;
@@ -269,33 +314,247 @@ function MasterSelectInput({
     return opt;
   };
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredList = normalizedQuery
+    ? list.filter((opt) => {
+        const enMatch = String(opt || "").toLowerCase().includes(normalizedQuery);
+        const guMatch = String(getGuForOpt(opt) || "").toLowerCase().includes(normalizedQuery);
+        const dispMatch = String(displayOption(opt) || "").toLowerCase().includes(normalizedQuery);
+        return enMatch || guMatch || dispMatch;
+      })
+    : list;
+
+  const selectedDisplayText = showFreeBox
+    ? tr.otherOption || "Other"
+    : matchedOption
+    ? displayOption(matchedOption)
+    : !allowOther && cleanVal
+    ? displayOption(rawVal)
+    : "";
+
+  const handleSelectOption = (nextVal) => {
+    if (nextVal === "__OTHER__") {
+      setOtherSelected(true);
+      onChange(query.trim() ? `OT-${query.trim()}` : "");
+    } else {
+      setOtherSelected(false);
+      onChange(nextVal);
+    }
+    setOpen(false);
+    setQuery("");
+  };
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <select
+    <div ref={containerRef} style={{ display: "flex", flexDirection: "column", gap: 6, position: "relative" }}>
+      <button
+        type="button"
         className="mat-select"
-        required={required && !showFreeBox}
-        value={showFreeBox ? "__OTHER__" : matchedOption || (!allowOther ? rawVal : "")}
-        onChange={(e) => {
-          if (e.target.value === "__OTHER__") {
-            setOtherSelected(true);
-            onChange("");
-          } else {
-            setOtherSelected(false);
-            onChange(e.target.value);
-          }
+        onClick={() => {
+          setOpen((prev) => !prev);
+          if (open) setQuery("");
+        }}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          textAlign: "left",
+          cursor: "pointer",
+          background: "#FFFFFF",
+          color: selectedDisplayText ? "#0F172A" : "#64748B",
+          fontWeight: selectedDisplayText ? 600 : 400,
+          width: "100%",
+          paddingRight: 10,
+          ...(hasError && !showFreeBox
+            ? { borderColor: "#DC2626", boxShadow: "0 0 0 2px rgba(220,38,38,0.18)" }
+            : {})
         }}
       >
-        <option value="">-- {placeholder} --</option>
-        {list.map((opt) => (
-          <option key={opt} value={opt}>
-            {displayOption(opt)}
-          </option>
-        ))}
-        {!allowOther && !isInList && cleanVal && <option value={rawVal}>{displayOption(rawVal)}</option>}
-        {allowOther && <option value="__OTHER__">{tr.otherOption || "Other"}</option>}
-      </select>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+          {selectedDisplayText || `-- ${placeholder} --`}
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          {selectedDisplayText && (
+            <span
+              role="button"
+              tabIndex={0}
+              title="Clear selection"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOtherSelected(false);
+                onChange("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setOtherSelected(false);
+                  onChange("");
+                }
+              }}
+              style={{
+                fontSize: "0.75rem",
+                color: "#94A3B8",
+                padding: "0 4px",
+                lineHeight: 1,
+                borderRadius: 4
+              }}
+            >
+              ✕
+            </span>
+          )}
+          <span style={{ fontSize: "0.72rem", color: "#475569" }}>{open ? "▲" : "▼"}</span>
+        </span>
+      </button>
+
+      {open && (
+        <div
+          style={{
+            position: "absolute",
+            top: "calc(100% + 3px)",
+            left: 0,
+            right: 0,
+            zIndex: 1200,
+            background: "#FFFFFF",
+            border: "1.5px solid #0D4B5E",
+            borderRadius: 10,
+            boxShadow: "0 10px 28px rgba(15, 23, 42, 0.18)",
+            overflow: "hidden"
+          }}
+        >
+          <div style={{ padding: "7px 8px", borderBottom: "1px solid #E2E8F0", background: "#F8FAFC" }}>
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="mat-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={lang === "gu" ? "🔍 શોધો (English / ગુજરાતી)..." : "🔍 Search (English / ગુજરાતી)..."}
+              style={{ padding: "6px 9px", fontSize: "0.82rem", width: "100%", background: "#FFFFFF" }}
+            />
+          </div>
+          <div style={{ maxHeight: 220, overflowY: "auto" }}>
+            <button
+              type="button"
+              onClick={() => handleSelectOption("")}
+              style={{
+                width: "100%",
+                textAlign: "left",
+                padding: "8px 11px",
+                border: "none",
+                borderBottom: "1px solid #F1F5F9",
+                background: !selectedDisplayText ? "#F0FDFA" : "#FFFFFF",
+                color: "#64748B",
+                fontSize: "0.82rem",
+                cursor: "pointer"
+              }}
+            >
+              -- {placeholder} --
+            </button>
+            {filteredList.length === 0 ? (
+              <div style={{ padding: "10px 12px", fontSize: "0.8rem", color: "#64748B", textAlign: "center" }}>
+                {lang === "gu" ? "કોઈ પરિણામ મળ્યું નથી" : "No matching options found"}
+              </div>
+            ) : (
+              filteredList.map((opt) => {
+                const isSel = !showFreeBox && matchedOption.toLowerCase() === opt.toLowerCase();
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => handleSelectOption(opt)}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "8px 11px",
+                      border: "none",
+                      borderBottom: "1px solid #F8FAFC",
+                      background: isSel ? "#E0F2FE" : "#FFFFFF",
+                      color: isSel ? "#083344" : "#1E293B",
+                      fontWeight: isSel ? 700 : 500,
+                      fontSize: "0.84rem",
+                      cursor: "pointer",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 6
+                    }}
+                  >
+                    <span>{displayOption(opt)}</span>
+                    {isSel && <span style={{ color: "#0D4B5E", fontWeight: 800 }}>✓</span>}
+                  </button>
+                );
+              })
+            )}
+            {!allowOther && !isInList && cleanVal && (
+              <button
+                type="button"
+                onClick={() => handleSelectOption(rawVal)}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "8px 11px",
+                  border: "none",
+                  background: "#E0F2FE",
+                  color: "#083344",
+                  fontWeight: 700,
+                  fontSize: "0.84rem",
+                  cursor: "pointer"
+                }}
+              >
+                {displayOption(rawVal)} ✓
+              </button>
+            )}
+            {allowOther && (
+              <button
+                type="button"
+                onClick={() => handleSelectOption("__OTHER__")}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 11px",
+                  border: "none",
+                  borderTop: "1px solid #FDE68A",
+                  background: showFreeBox ? "#FEF3C7" : "#FFFBEB",
+                  color: "#92400E",
+                  fontWeight: 700,
+                  fontSize: "0.83rem",
+                  cursor: "pointer"
+                }}
+              >
+                ➕ {tr.otherOption || "Other"}
+                {query.trim() ? ` — "${query.trim()}"` : ""}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {showFreeBox && (
-        <div>
+        <div
+          style={{
+            background: hasError && !cleanVal ? "#FEF2F2" : "#FFFBEB",
+            border: `1.5px solid ${hasError && !cleanVal ? "#DC2626" : required ? "#F59E0B" : "#FDE68A"}`,
+            borderRadius: 8,
+            padding: "8px 10px"
+          }}
+        >
+          <div
+            style={{
+              fontSize: "0.74rem",
+              fontWeight: 700,
+              color: hasError && !cleanVal ? "#B91C1C" : "#92400E",
+              marginBottom: 4
+            }}
+          >
+            {lang === "gu" ? "અન્ય વિગત લખો" : `Specify Other ${placeholder}`}
+            {required && <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>}
+            {required && (
+              <span style={{ marginLeft: 6, fontSize: "0.68rem", color: "#B91C1C" }}>
+                ({lang === "gu" ? "ફરજિયાત" : "Mandatory"})
+              </span>
+            )}
+          </div>
           <input
             className="mat-input"
             required={required}
@@ -304,8 +563,18 @@ function MasterSelectInput({
               const typed = e.target.value.replace(/^OT-/i, "");
               onChange(typed.trim() ? `OT-${typed}` : "");
             }}
+            style={
+              hasError && !cleanVal
+                ? { borderColor: "#DC2626", boxShadow: "0 0 0 2px rgba(220,38,38,0.18)" }
+                : undefined
+            }
             placeholder={`${tr.phOtherPrefix || "Enter other"} ${placeholder.toLowerCase()}...`}
           />
+          {hasError && !cleanVal && (
+            <div style={{ fontSize: "0.72rem", color: "#DC2626", marginTop: 4, fontWeight: 700 }}>
+              ⚠️ {lang === "gu" ? "અન્ય વિગત ભરવી ફરજિયાત છે" : 'Please fill in this mandatory "Other" field'}
+            </div>
+          )}
           <div style={{ fontSize: "0.7rem", color: "#92400E", marginTop: 3, fontWeight: 600 }}>
             ℹ️ {tr.otherSavedHint || 'Custom "Other" entry will be saved in database with "OT-" prefix'}
             {cleanVal ? <> (<strong>OT-{cleanVal}</strong>)</> : null}
@@ -826,6 +1095,7 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
   const [formError, setFormError] = useState("");
   const [validationErrors, setValidationErrors] = useState({});
   const [submittedProfileId, setSubmittedProfileId] = useState("");
+  const [submittedProfileObj, setSubmittedProfileObj] = useState(null);
   const [reorderMode, setReorderMode] = useState(false);
   const [orderDraft, setOrderDraft] = useState({});
   const [fieldConfigDraft, setFieldConfigDraft] = useState({});
@@ -1490,6 +1760,80 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     setTimeout(() => setMatchShareNotice(""), 6000);
   };
 
+  const handleLogMatchProposals = async (baseProfile, profilesToLog = [], channel = "Shortlisted / Manual") => {
+    if (!isAdmin || !baseProfile?.profileId || !profilesToLog?.length) return;
+    const nowIso = new Date().toISOString();
+    const actor = getCurrentActorLabel();
+    const existing = Array.isArray(store.matchProposals) ? [...store.matchProposals] : [];
+    let addedOrUpdated = 0;
+
+    for (const target of profilesToLog) {
+      if (!target?.profileId || target.profileId === baseProfile.profileId) continue;
+      const idx = existing.findIndex(
+        (mp) => mp.toProfileId === baseProfile.profileId && mp.proposedProfileId === target.profileId
+      );
+      if (idx !== -1) {
+        existing[idx] = {
+          ...existing[idx],
+          channel,
+          informedAt: nowIso,
+          informedBy: actor
+        };
+      } else {
+        existing.unshift({
+          id: `PROP-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          toProfileId: baseProfile.profileId,
+          proposedProfileId: target.profileId,
+          channel,
+          informedAt: nowIso,
+          informedBy: actor,
+          response: "pending",
+          responseComment: "",
+          respondedAt: "",
+          updatedBy: actor
+        });
+      }
+      addedOrUpdated++;
+    }
+    if (addedOrUpdated > 0) {
+      await persistStore({
+        ...store,
+        matchProposals: existing
+      });
+    }
+  };
+
+  const handleUpdateMatchProposal = async (proposalId, patch = {}) => {
+    if (!isAdmin || !proposalId) return;
+    const nowIso = new Date().toISOString();
+    const actor = getCurrentActorLabel();
+    const existing = Array.isArray(store.matchProposals) ? store.matchProposals : [];
+    const nextProposals = existing.map((mp) =>
+      mp.id === proposalId
+        ? {
+            ...mp,
+            ...patch,
+            respondedAt: patch.response !== undefined ? nowIso : mp.respondedAt || nowIso,
+            updatedBy: actor
+          }
+        : mp
+    );
+    await persistStore({
+      ...store,
+      matchProposals: nextProposals
+    });
+  };
+
+  const handleDeleteMatchProposal = async (proposalId) => {
+    if (!isAdmin || !proposalId) return;
+    const existing = Array.isArray(store.matchProposals) ? store.matchProposals : [];
+    const nextProposals = existing.filter((mp) => mp.id !== proposalId);
+    await persistStore({
+      ...store,
+      matchProposals: nextProposals
+    });
+  };
+
   const handleSendMatchesWhatsAppText = (profilesToSend) => {
     if (!matchBaseProfile || !profilesToSend?.length) return;
     const res = openProposedMatchesWhatsAppText(
@@ -1500,10 +1844,11 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       activeMasterTables
     );
     if (res?.ok) {
+      handleLogMatchProposals(matchBaseProfile, profilesToSend, "WhatsApp Text");
       flashMatchShareNotice(
         res.hasPhone
-          ? `✅ Opened WhatsApp chat for ${matchBaseProfile.fullName} with ${profilesToSend.length} match(es) as text.`
-          : `✅ Opened WhatsApp with ${profilesToSend.length} match(es). Select ${matchBaseProfile.fullName} in WhatsApp (no mobile saved on profile).`
+          ? `✅ Opened WhatsApp chat for ${matchBaseProfile.fullName} & logged ${profilesToSend.length} proposal(s) for tracking.`
+          : `✅ Opened WhatsApp & logged ${profilesToSend.length} proposal(s). Select ${matchBaseProfile.fullName} in WhatsApp.`
       );
     }
   };
@@ -1518,11 +1863,33 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       activeMasterTables
     );
     if (res?.ok) {
+      await handleLogMatchProposals(matchBaseProfile, profilesToSend, "WhatsApp PDF");
       if (res.mode === "native-share") {
-        flashMatchShareNotice(`✅ Shared PDF (${res.fileName}) via device share sheet.`);
+        flashMatchShareNotice(`✅ Shared PDF (${res.fileName}) & logged ${profilesToSend.length} proposal(s) for tracking.`);
       } else {
         flashMatchShareNotice(
-          `📄 Downloaded "${res.fileName}" and opened WhatsApp for ${matchBaseProfile.fullName}. Attach the downloaded PDF in the chat!`
+          `📄 Downloaded "${res.fileName}", opened WhatsApp for ${matchBaseProfile.fullName}, & logged ${profilesToSend.length} proposal(s)!`
+        );
+      }
+    }
+  };
+
+  const handleSendMatchesWhatsAppImage = async (profilesToSend) => {
+    if (!matchBaseProfile || !profilesToSend?.length) return;
+    const res = await shareOrSendProposedMatchesImage(
+      matchBaseProfile,
+      profilesToSend,
+      activeCustomFields,
+      activeSupportTables,
+      activeMasterTables
+    );
+    if (res?.ok) {
+      await handleLogMatchProposals(matchBaseProfile, profilesToSend, "WhatsApp Image");
+      if (res.mode === "native-share") {
+        flashMatchShareNotice(`✅ Shared ${res.count || 1} biodata image(s) & logged ${profilesToSend.length} proposal(s) for tracking.`);
+      } else {
+        flashMatchShareNotice(
+          `🖼️ Downloaded ${res.count || 1} biodata image(s), opened WhatsApp for ${matchBaseProfile.fullName}, & logged ${profilesToSend.length} proposal(s)!`
         );
       }
     }
@@ -1625,7 +1992,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       siblings: getBuiltInLabel("siblings", t.lblSiblings),
       managedBy: getBuiltInLabel("managedBy", t.lblManagedBy),
       mobile: getBuiltInLabel("mobile", t.lblMobile),
-      email: getBuiltInLabel("email", t.lblEmail)
+      email: getBuiltInLabel("email", t.lblEmail),
+      notes: getBuiltInLabel("notes", t.lblNotes)
     };
 
     const isCompositeIncomplete = (rawVal, subFields, sep = " ") => {
@@ -1649,13 +2017,13 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
         if (isCompositeIncomplete(val, cfg.subFields, cfg.subFieldSeparator ?? " ")) {
           missingMap[bKey] = String(bLabel || bKey).replace(/\s*\*$/, "").trim();
         }
-      } else if (!String(val || "").trim()) {
+      } else if (!String(val || "").replace(/^OT-/i, "").trim()) {
         missingMap[bKey] = String(bLabel || bKey).replace(/\s*\*$/, "").trim();
       }
     }
 
     // If Surname is hidden because it's synced from Candidate Full Name, still make sure we got a surname
-    if (isFieldHidden("surname") && !effectiveSurname) {
+    if (isFieldHidden("surname") && isSurnameSyncedFromComposite && isBuiltInRequired("surname") && !effectiveSurname) {
       missingMap.fullName = `${String(BUILTIN_LABEL_MAP.fullName || "Candidate Full Name").replace(/\s*\*$/, "").trim()} (Surname)`;
     }
 
@@ -1671,7 +2039,7 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
         if (isCompositeIncomplete(val, cf.subFields, cf.subFieldSeparator ?? " ")) {
           missingMap[cf.id] = cfLabel;
         }
-      } else if (!String(val || "").trim()) {
+      } else if (!String(val || "").replace(/^OT-/i, "").trim()) {
         missingMap[cf.id] = cfLabel;
       }
     }
@@ -1912,6 +2280,10 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
 
     setForm(EMPTY_FORM);
     setSubmittedProfileId(newId);
+    setSubmittedProfileObj(newProfile);
+    try {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {}
   };
 
   const handleAdminStatusChange = async (profileId, newStatus) => {
@@ -2323,16 +2695,26 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       ? (isEnFirst ? "Occupation  •  વ્યવસાય / નોકરી" : "વ્યવસાય / નોકરી  •  Occupation")
       : (lang === "gu" ? "વ્યવસાય / નોકરી" : "Occupation (Service / Business / etc.)");
 
+    const fieldKeyForCard = who === "father" ? "fatherName" : "motherName";
+    if (!canShowFieldInBilingualForm(fieldKeyForCard)) return null;
     return (
       <div
-        className="mat-bf-pair-card"
+        className={`mat-bf-pair-card${validationErrors?.[fieldKeyForCard] ? " mat-field-invalid" : ""}`}
+        data-field-key={fieldKeyForCard}
         style={{
           background: who === "father" ? "#F0F9FF" : "#FDF2F8",
-          borderColor: who === "father" ? "#BAE6FD" : "#FBCFE8"
+          borderColor: who === "father" ? "#BAE6FD" : "#FBCFE8",
+          ...(getAdminHiddenStyle(fieldKeyForCard) || {})
         }}
       >
         <div className="mat-bf-pair-head" style={{ color: who === "father" ? "#0C4A6E" : "#9D174D" }}>
-          <span>{who === "father" ? "👨" : "👩"} {heading}</span>
+          <span>
+            {who === "father" ? "👨" : "👩"} {heading.replace(/\s*\*$/, "")}
+            {isBuiltInRequired(who === "father" ? "fatherName" : "motherName") && (
+              <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>
+            )}
+            {renderAdminMandatoryPill(who === "father" ? "fatherName" : "motherName")}
+          </span>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {renderDualInput(
@@ -2377,40 +2759,109 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     const activeL = bilingual ? primaryL : lang;
     const isEnFirst = activeL === "en";
     const list = Array.isArray(form.siblingsList) ? form.siblingsList : [];
+    const isNoSiblings = list.length === 0 && /^no\s+brother\s+or\s+sister$/i.test(String(form.siblings || "").trim());
+    const handleToggleNoSiblings = () => {
+      if (isNoSiblings) {
+        setForm((prev) => ({
+          ...prev,
+          siblingsList: [],
+          siblings: "",
+          guFields: { ...(prev.guFields || {}), siblings: "" }
+        }));
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          siblingsList: [],
+          siblings: "No Brother or Sister",
+          guFields: { ...(prev.guFields || {}), siblings: "કોઈ ભાઈ-બહેન નથી" }
+        }));
+      }
+    };
     const heading = bilingual
       ? (isEnFirst ? `${enT.lblSiblings}  •  ${guT.lblSiblings}` : `${guT.lblSiblings}  •  ${enT.lblSiblings}`)
       : (lang === "gu" ? guT.lblSiblings : enT.lblSiblings);
 
+    if (!canShowFieldInBilingualForm("siblings")) return null;
     return (
       <div
-        className="mat-bf-pair-card"
-        style={{ background: "#FFFBEB", borderColor: "#FDE68A" }}
+        className={`mat-bf-pair-card${validationErrors?.siblings ? " mat-field-invalid" : ""}`}
+        data-field-key="siblings"
+        style={{
+          background: "#FFFBEB",
+          borderColor: "#FDE68A",
+          ...(getAdminHiddenStyle("siblings") || {})
+        }}
       >
         <div className="mat-bf-pair-head" style={{ color: "#92400E" }}>
-          <span>👨‍👩‍👧‍👦 {heading} ({list.length})</span>
-          <button
-            type="button"
-            className="mat-btn mat-btn-primary mat-btn-sm"
-            style={{ padding: "4px 10px", fontSize: "0.75rem" }}
-            onClick={() => updateSiblingsList((prev) => [...prev, createEmptySibling()])}
-          >
-            {bilingual
-              ? (isEnFirst ? "+ Add Brother / Sister (+ ભાઈ / બહેન)" : "+ ભાઈ / બહેન ઉમેરો (+ Add)")
-              : (lang === "gu" ? "+ ભાઈ / બહેન ઉમેરો" : "+ Add Brother / Sister")}
-          </button>
+          <span>
+            👨‍👩‍👧‍👦 {heading.replace(/\s*\*$/, "")} ({list.length})
+            {isBuiltInRequired("siblings") && (
+              <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>
+            )}
+            {renderAdminMandatoryPill("siblings")}
+          </span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <button
+              type="button"
+              className="mat-btn mat-btn-outline mat-btn-sm"
+              style={{
+                padding: "4px 10px",
+                fontSize: "0.75rem",
+                fontWeight: 700,
+                borderColor: isNoSiblings ? "#15803D" : "#94A3B8",
+                background: isNoSiblings ? "#DCFCE7" : "#FFFFFF",
+                color: isNoSiblings ? "#166534" : "#334155"
+              }}
+              onClick={handleToggleNoSiblings}
+            >
+              {isNoSiblings ? "✓ " : ""}
+              {bilingual
+                ? (isEnFirst ? "No Sibling (કોઈ ભાઈ-બહેન નથી)" : "કોઈ ભાઈ-બહેન નથી (No Sibling)")
+                : (lang === "gu" ? "કોઈ ભાઈ-બહેન નથી" : "No Sibling")}
+            </button>
+            <button
+              type="button"
+              className="mat-btn mat-btn-primary mat-btn-sm"
+              style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+              onClick={() => updateSiblingsList((prev) => [...prev, createEmptySibling()])}
+            >
+              {bilingual
+                ? (isEnFirst ? "+ Add Brother / Sister (+ ભાઈ / બહેન)" : "+ ભાઈ / બહેન ઉમેરો (+ Add)")
+                : (lang === "gu" ? "+ ભાઈ / બહેન ઉમેરો" : "+ Add Brother / Sister")}
+            </button>
+          </div>
         </div>
 
         {list.length === 0 ? (
-          <div style={{ fontSize: "0.8rem", color: "#78350F", padding: "6px 2px" }}>
-            {lang === "gu" && !bilingual
-              ? "ભાઈ કે બહેનની વિગત ઉમેરવા માટે ઉપર '+ ભાઈ / બહેન ઉમેરો' બટન દબાવો."
-              : "Click '+ Add Brother / Sister' above to add sibling details (you can add multiple)."}
-            {form.siblings && (
-              <div style={{ marginTop: 4, fontSize: "0.76rem", color: "#475569" }}>
-                <strong>Saved Note:</strong> {form.siblings}
-              </div>
-            )}
-          </div>
+          isNoSiblings ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                background: "#DCFCE7",
+                border: "1px solid #86EFAC",
+                color: "#166534",
+                borderRadius: 8,
+                padding: "7px 12px",
+                fontSize: "0.82rem",
+                fontWeight: 700
+              }}
+            >
+              <span>✓ No Brother or Sister  •  કોઈ ભાઈ-બહેન નથી</span>
+            </div>
+          ) : (
+            <div style={{ fontSize: "0.8rem", color: "#78350F", padding: "6px 2px" }}>
+              {lang === "gu" && !bilingual
+                ? "ભાઈ કે બહેનની વિગત ઉમેરવા માટે '+ ભાઈ / બહેન ઉમેરો' અથવા જો કોઈ ભાઈ-બહેન ન હોય તો 'કોઈ ભાઈ-બહેન નથી' દબાવો."
+                : "Click '+ Add Brother / Sister' to add siblings, or click 'No Sibling' if the candidate has no brother or sister."}
+              {form.siblings && (
+                <div style={{ marginTop: 4, fontSize: "0.76rem", color: "#475569" }}>
+                  <strong>Saved Note:</strong> {form.siblings}
+                </div>
+              )}
+            </div>
+          )
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {list.map((sib, idx) => {
@@ -2833,11 +3284,24 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     }
   };
 
-  const renderCustomFieldsForSection = (sectionKey) => {
-    const fields = activeCustomFields.filter((f) => (f.section || "extra") === sectionKey);
+  const renderCustomFieldsForSection = (sectionKey, { bilingual = false, primaryL = "en" } = {}) => {
+    const fields = activeCustomFields.filter(
+      (f) => (f.section || "extra") === sectionKey && (isAdmin || !isFieldHidden(f.id))
+    );
     if (!fields.length) return null;
+    const isEnFirst = primaryL === "en";
     return fields.map((cf) => {
-      const lbl = lang === "gu" ? cf.labelGu || cf.labelEn : cf.labelEn;
+      const enLbl = String(cf.labelEn || cf.id || "").replace(/\s*\*+\s*$/g, "").trim();
+      const guLbl = String(cf.labelGu || "").replace(/\s*\*+\s*$/g, "").trim();
+      const lbl = bilingual
+        ? guLbl && guLbl !== enLbl
+          ? isEnFirst
+            ? `${enLbl}  •  ${guLbl}`
+            : `${guLbl}  •  ${enLbl}`
+          : enLbl
+        : lang === "gu"
+        ? guLbl || enLbl
+        : enLbl;
       const val = form.customFields?.[cf.id];
       const setVal = (nextVal) =>
         setForm((prev) => ({
@@ -2845,12 +3309,109 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
           customFields: { ...(prev.customFields || {}), [cf.id]: nextVal }
         }));
 
+      const renderCfLabelContent = () => (
+        <>
+          <span>{lbl}</span>
+          {cf.required && <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>}
+          {isAdmin && (
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 6, verticalAlign: "middle" }}>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleToggleCustomFieldMandatory(cf.id);
+                }}
+                title={cf.required ? "Currently Mandatory — click to make Optional" : "Currently Optional — click to make Mandatory"}
+                style={{
+                  padding: "1px 6px",
+                  fontSize: "0.65rem",
+                  fontWeight: 700,
+                  borderRadius: 999,
+                  cursor: "pointer",
+                  lineHeight: 1.3,
+                  border: cf.required ? "1px solid #DC2626" : "1px solid #94A3B8",
+                  background: cf.required ? "#FEF2F2" : "#F8FAFC",
+                  color: cf.required ? "#B91C1C" : "#475569"
+                }}
+              >
+                {cf.required ? "* Mandatory" : "Optional"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleToggleFieldHidden(cf.id);
+                }}
+                title={isFieldHidden(cf.id) ? "Hidden from users — click to Unhide" : "Visible to users — click to Hide"}
+                style={{
+                  padding: "1px 6px",
+                  fontSize: "0.65rem",
+                  fontWeight: 700,
+                  borderRadius: 999,
+                  cursor: "pointer",
+                  lineHeight: 1.3,
+                  border: isFieldHidden(cf.id) ? "1px solid #B91C1C" : "1px solid #0D9488",
+                  background: isFieldHidden(cf.id) ? "#FEE2E2" : "#F0FDFA",
+                  color: isFieldHidden(cf.id) ? "#991B1B" : "#0F766E"
+                }}
+              >
+                {isFieldHidden(cf.id) ? "🙈 Show" : "👁️ Hide"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleOpenEditFieldModal(cf.id, sectionKey);
+                }}
+                title={`Edit "${enLbl}" field settings`}
+                style={{
+                  padding: "1px 5px",
+                  fontSize: "0.66rem",
+                  borderRadius: 6,
+                  cursor: "pointer",
+                  border: "1px solid #CBD5E1",
+                  background: "#FFFFFF",
+                  color: "#0D4B5E"
+                }}
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleDeleteCustomFieldInline(cf.id);
+                }}
+                title={`Delete "${enLbl}" field`}
+                style={{
+                  padding: "1px 5px",
+                  fontSize: "0.66rem",
+                  borderRadius: 6,
+                  cursor: "pointer",
+                  border: "1px solid #FECACA",
+                  background: "#FEF2F2",
+                  color: "#DC2626"
+                }}
+              >
+                🗑️
+              </button>
+            </span>
+          )}
+        </>
+      );
+
       if (cf.type === "composite") {
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <CompositeSubFieldsInput
               value={val || ""}
               onChange={(combined, syncedMap = {}) => {
@@ -2865,7 +3426,7 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
               autoTitleCase={cf.autoTitleCase !== false}
               required={Boolean(cf.required)}
               resolveSubFieldOptions={getCustomFieldOptions}
-              lang={lang}
+              lang={bilingual ? primaryL : lang}
             />
           </div>
         );
@@ -2873,10 +3434,10 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
 
       if (cf.type === "checkbox") {
         return (
-          <div key={cf.id} className="mat-field" style={{ justifyContent: "center" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.85rem", fontWeight: 600 }}>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id} style={{ justifyContent: "center" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.85rem", fontWeight: 600, flexWrap: "wrap" }}>
               <input type="checkbox" checked={Boolean(val)} onChange={(e) => setVal(e.target.checked)} />
-              {lbl} {cf.required ? "*" : ""}
+              {renderCfLabelContent()}
             </label>
           </div>
         );
@@ -2909,19 +3470,19 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
         };
 
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <MasterSelectInput
               value={val || ""}
               onChange={handleDropdownChange}
               options={getCustomFieldOptions(cf)}
               required={cf.required}
+              hasError={Boolean(validationErrors?.[cf.id])}
               placeholder={cf.placeholder || lbl}
               allowOther={isMasterAllowOther(cf.masterKey) || Boolean(cf.allowOther)}
-              lang={lang}
+              lang={bilingual ? primaryL : lang}
               optionLabels={getMasterOptionLabels(cf.masterKey)}
+              bilingualDisplay={bilingual ? (isEnFirst ? "enFirst" : "guFirst") : undefined}
             />
             {linkedTable && secondaryCols.length > 0 && val && cf.showExtractedOnForm && (
               <div
@@ -2958,10 +3519,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
           else setVal([...arr, opt]);
         };
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "6px 0" }}>
               {opts.map((opt) => {
                 const checked = arr.includes(opt);
@@ -2994,10 +3553,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       if (cf.type === "radio") {
         const opts = getCustomFieldOptions(cf);
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", padding: "6px 0" }}>
               {opts.map((opt) => (
                 <label
@@ -3022,10 +3579,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       if (cf.type === "file") {
         const isImg = typeof val === "string" && (val.startsWith("data:image") || /\.(jpg|jpeg|png|webp)/i.test(val) || val.includes("drive.google.com/thumbnail"));
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <input
               type="file"
               accept="image/*,.pdf"
@@ -3051,10 +3606,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
 
       if (cf.type === "textarea") {
         return (
-          <div key={cf.id} className="mat-field">
-            <label className="mat-label">
-              {lbl} {cf.required ? "*" : ""}
-            </label>
+          <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+            <label className="mat-label">{renderCfLabelContent()}</label>
             <textarea
               rows={2}
               className="mat-textarea"
@@ -3078,10 +3631,8 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       };
 
       return (
-        <div key={cf.id} className="mat-field">
-          <label className="mat-label">
-            {lbl} {cf.required ? "*" : ""}
-          </label>
+        <div key={cf.id} className={`mat-field${validationErrors?.[cf.id] ? " mat-field-invalid" : ""}`} data-field-key={cf.id}>
+          <label className="mat-label">{renderCfLabelContent()}</label>
           <input
             type={inputTypeMap[cf.type] || "text"}
             className="mat-input"
@@ -3265,17 +3816,186 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     return CORE_LOCKED_FIELDS.has(fieldKey);
   };
 
-  const isBuiltInRequired = (fieldKey, defaultReq = false) => {
-    if (isCoreLockedField(fieldKey)) return true;
-    const cfg = activeFieldConfig?.[fieldKey];
-    if (cfg && typeof cfg.required === "boolean") return cfg.required;
-    return defaultReq;
+  const BUILTIN_DEFAULT_REQUIRED = {
+    fullName: true,
+    surname: true,
+    gender: true,
+    dob: true,
+    maritalStatus: true,
+    nativeVillage: true,
+    city: true,
+    mobile: true
   };
 
+  const isBuiltInRequired = (fieldKey, defaultReq) => {
+    const cfg = activeFieldConfig?.[fieldKey];
+    if (cfg && typeof cfg.required === "boolean") return cfg.required;
+    if (typeof defaultReq === "boolean") return defaultReq;
+    return Boolean(BUILTIN_DEFAULT_REQUIRED[fieldKey]);
+  };
+
+  const handleToggleFieldMandatory = async (fieldKey) => {
+    if (!isAdmin || !fieldKey) return;
+    const curReq = isBuiltInRequired(fieldKey);
+    const nextReq = !curReq;
+    const nextFieldConfig = {
+      ...activeFieldConfig,
+      [fieldKey]: {
+        ...(activeFieldConfig?.[fieldKey] || {}),
+        required: nextReq
+      }
+    };
+    await persistStore({
+      ...store,
+      formFieldConfig: nextFieldConfig
+    });
+    setOrderSavedMsg(nextReq ? `Marked field as Mandatory (*)` : `Marked field as Optional`);
+    setTimeout(() => setOrderSavedMsg(""), 3000);
+  };
+
+  const handleToggleCustomFieldMandatory = async (fieldId) => {
+    if (!isAdmin || !fieldId) return;
+    const nextCustomFields = activeCustomFields.map((f) =>
+      f.id === fieldId ? { ...f, required: !f.required } : f
+    );
+    await persistStore({
+      ...store,
+      customFields: nextCustomFields
+    });
+    const updated = nextCustomFields.find((f) => f.id === fieldId);
+    setOrderSavedMsg(updated?.required ? `Marked "${updated.labelEn || fieldId}" as Mandatory (*)` : `Marked "${updated?.labelEn || fieldId}" as Optional`);
+    setTimeout(() => setOrderSavedMsg(""), 3000);
+  };
+
+  const handleToggleFieldHidden = async (fieldKey) => {
+    if (!isAdmin || !fieldKey) return;
+    const curHidden = isFieldHidden(fieldKey);
+    const nextHidden = !curHidden;
+    const nextFieldConfig = {
+      ...activeFieldConfig,
+      [fieldKey]: {
+        ...(activeFieldConfig?.[fieldKey] || {}),
+        hidden: nextHidden
+      }
+    };
+    let nextMasterTables = activeMasterTables;
+    // If unhiding a field whose linked Master Table was hidden, also unhide that master key
+    if (!nextHidden) {
+      const linkedMasterKey =
+        FIELD_TO_MASTER_KEY[fieldKey] ||
+        (() => {
+          const cf = activeCustomFields.find((f) => f.id === fieldKey);
+          return cf && cf.dataSource === "master" ? cf.dataSourceKey || cf.masterKey : null;
+        })();
+      if (linkedMasterKey && hiddenMasterKeySet.has(linkedMasterKey)) {
+        nextMasterTables = {
+          ...activeMasterTables,
+          __hiddenKeys: (activeMasterTables?.__hiddenKeys || []).filter((k) => k !== linkedMasterKey)
+        };
+      }
+    }
+    await persistStore({
+      ...store,
+      formFieldConfig: nextFieldConfig,
+      ...(nextMasterTables !== activeMasterTables ? { masterTables: nextMasterTables } : {})
+    });
+    setOrderSavedMsg(nextHidden ? `🙈 Hidden field from user form` : `👁️ Unhidden field on user form`);
+    setTimeout(() => setOrderSavedMsg(""), 3000);
+  };
+
+  const renderAdminMandatoryPill = (fieldKey) => {
+    if (!isAdmin) return null;
+    const isReq = isBuiltInRequired(fieldKey);
+    const isHid = isFieldHidden(fieldKey);
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 6, verticalAlign: "middle", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleToggleFieldMandatory(fieldKey);
+          }}
+          title={isReq ? "Currently Mandatory — click to make Optional" : "Currently Optional — click to make Mandatory"}
+          style={{
+            padding: "1px 7px",
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            borderRadius: 999,
+            cursor: "pointer",
+            lineHeight: 1.35,
+            border: isReq ? "1px solid #DC2626" : "1px solid #94A3B8",
+            background: isReq ? "#FEF2F2" : "#F8FAFC",
+            color: isReq ? "#B91C1C" : "#475569"
+          }}
+        >
+          {isReq ? "* Mandatory" : "Optional"}
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleToggleFieldHidden(fieldKey);
+          }}
+          title={isHid ? "Hidden from users — click to Unhide" : "Visible to users — click to Hide"}
+          style={{
+            padding: "1px 7px",
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            borderRadius: 999,
+            cursor: "pointer",
+            lineHeight: 1.35,
+            border: isHid ? "1px solid #B91C1C" : "1px solid #0D9488",
+            background: isHid ? "#FEE2E2" : "#F0FDFA",
+            color: isHid ? "#991B1B" : "#0F766E"
+          }}
+        >
+          {isHid ? "🙈 Hidden (Show)" : "👁️ Hide"}
+        </button>
+      </span>
+    );
+  };
+
+  const FIELD_TO_MASTER_KEY = {
+    surname: "surnames",
+    mosalSurname: "surnames",
+    nativeVillage: "nativeVillages",
+    mosalVillage: "nativeVillages",
+    education: "educations",
+    occupation: "occupations",
+    city: "cities",
+    height: "heights",
+    maritalStatus: "maritalStatuses",
+    diet: "diets",
+    income: "incomes",
+    gotra: "gotras",
+    managedBy: "managedBys"
+  };
+
+  const hiddenMasterKeySet = useMemo(
+    () => new Set(Array.isArray(activeMasterTables?.__hiddenKeys) ? activeMasterTables.__hiddenKeys : []),
+    [activeMasterTables]
+  );
+
   const isFieldHidden = (fieldKey) => {
-    if (isCoreLockedField(fieldKey)) return false;
+    const linkedMasterKey = FIELD_TO_MASTER_KEY[fieldKey];
+    if (linkedMasterKey && hiddenMasterKeySet.has(linkedMasterKey)) return true;
+    const cf = activeCustomFields.find((f) => f.id === fieldKey);
+    if (cf && cf.dataSource === "master" && hiddenMasterKeySet.has(cf.dataSourceKey || cf.masterKey)) {
+      return true;
+    }
     return Boolean(activeFieldConfig?.[fieldKey]?.hidden);
   };
+
+  // In Normal Bilingual Form: hide completely for regular users, but keep visible (muted) for Admins so they can 1-click Unhide
+  const canShowFieldInBilingualForm = (fieldKey) => isAdmin || !isFieldHidden(fieldKey);
+  const getAdminHiddenStyle = (fieldKey) =>
+    isAdmin && isFieldHidden(fieldKey)
+      ? { opacity: 0.62, background: "#F1F5F9", border: "1.5px dashed #94A3B8", borderRadius: 10, padding: "6px 8px" }
+      : undefined;
 
   const stripLeadingSectionNumber = (title = "") =>
     String(title || "")
@@ -3610,7 +4330,6 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
   };
 
   const handleHideField = (fieldKey) => {
-    if (isCoreLockedField(fieldKey)) return;
     setFieldConfigDraft((prev) => ({
       ...prev,
       [fieldKey]: { ...(prev[fieldKey] || {}), hidden: true }
@@ -3668,9 +4387,12 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     colSpan: "1"
   };
 
-  const handleOpenAddFieldModal = () => {
+  const handleOpenAddFieldModal = (defaultSection = "personal") => {
     setEditingModalFieldKey(null);
-    setQuickFieldDraft({ ...DEFAULT_QUICK_FIELD_DRAFT });
+    setQuickFieldDraft({
+      ...DEFAULT_QUICK_FIELD_DRAFT,
+      section: typeof defaultSection === "string" && defaultSection ? defaultSection : "personal"
+    });
     setShowQuickAddField(true);
   };
 
@@ -4135,7 +4857,7 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       ...Object.values(DEFAULT_SECTION_FIELD_ORDER).flat(),
       ...activeCustomFields.map((f) => f.id)
     ];
-    return allKeys.filter((k) => !isCoreLockedField(k) && Boolean(activeFieldConfig?.[k]?.hidden));
+    return allKeys.filter((k) => Boolean(activeFieldConfig?.[k]?.hidden));
   }, [activeFieldConfig, activeCustomFields, isSurnameSyncedFromComposite]);
 
   const getMasterKeyLabel = (k) => {
@@ -4681,14 +5403,6 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
               >
                 📋
               </button>
-              {isCore ? (
-                <span
-                  title="Core field (required for Dashboard KPIs & Contact) — can be renamed or dragged to any section"
-                  style={{ fontSize: "0.72rem", padding: "2px 4px", opacity: 0.7 }}
-                >
-                  🔒
-                </span>
-              ) : (
                 <>
                   <button
                     type="button"
@@ -4717,7 +5431,6 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                     </button>
                   )}
                 </>
-              )}
             </div>
           </div>
 
@@ -5004,16 +5717,44 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
     setTimeout(() => setSettingsSavedMsg(""), 4000);
   };
 
-  const handleClearDemoData = async () => {
-    if (!window.confirm("Remove all demo test profiles and demo contact requests? Real profiles will remain untouched.")) {
+  const handleLoad5x5TestProfiles = async () => {
+    const existingIds = new Set((store.profiles || []).map((p) => p.profileId));
+    const maleFive = DUMMY_MATRIMONY_PROFILES.filter((p) => p.gender === "Male").slice(0, 5);
+    const femaleFive = DUMMY_MATRIMONY_PROFILES.filter((p) => p.gender === "Female").slice(0, 5);
+    const tenProfiles = [...maleFive, ...femaleFive]
+      .filter((d) => !existingIds.has(d.profileId))
+      .map((d) => ({ ...d, status: "approved", isDemo: true }));
+    if (tenProfiles.length === 0) {
+      setAdminEditSavedMsg("ℹ️ All 5 Male + 5 Female dummy profiles are already loaded!");
+      setTimeout(() => setAdminEditSavedMsg(""), 3500);
       return;
     }
+    const res = await persistStore({
+      ...store,
+      profiles: [...(store.profiles || []), ...tenProfiles],
+      demoCleared: false
+    });
+    setAdminEditSavedMsg(
+      `✅ Added ${tenProfiles.length} approved dummy profiles (5 Male + 5 Female) for Matchmaking & Proposal Tracker testing! (${res.synced === "gdrive" ? "Synced to Google Drive" : "Saved"})`
+    );
+    setTimeout(() => setAdminEditSavedMsg(""), 4500);
+  };
+
+  const handleClearDemoData = async () => {
+    if (!window.confirm("Remove all demo test profiles, demo contact requests, and demo proposals? Real profiles will remain untouched.")) {
+      return;
+    }
+    const demoIds = new Set((store.profiles || []).filter((p) => p.isDemo).map((p) => p.profileId));
     const cleanProfiles = (store.profiles || []).filter((p) => !p.isDemo);
     const cleanRequests = (store.contactRequests || []).filter((r) => !r.isDemo);
+    const cleanProposals = (store.matchProposals || []).filter(
+      (mp) => !demoIds.has(mp.toProfileId) && !demoIds.has(mp.proposedProfileId)
+    );
     await persistStore({
       ...store,
       profiles: cleanProfiles,
       contactRequests: cleanRequests,
+      matchProposals: cleanProposals,
       demoCleared: true
     });
     setSettingsSavedMsg("All demo test data cleared!");
@@ -5131,6 +5872,32 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                 onClick={() => exportSingleBiodataPdf(p, activeCustomFields, activeSupportTables, activeMasterTables)}
               >
                 📄 PDF
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-success mat-btn-sm"
+                onClick={() => shareSingleBiodataWhatsAppText(p, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Biodata on WhatsApp as English & Gujarati Text"
+              >
+                📤 WA Text
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-outline mat-btn-sm"
+                style={{ borderColor: "#0D9488", color: "#0F766E", fontWeight: 700 }}
+                onClick={() => shareSingleBiodataPdf(p, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Bilingual PDF via WhatsApp / Device Share"
+              >
+                📤 Share PDF
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-outline mat-btn-sm"
+                style={{ borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                onClick={() => shareSingleBiodataImage(p, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Biodata as Image on WhatsApp (visible directly in chat)"
+              >
+                🖼️ Share Image
               </button>
             </div>
           </div>
@@ -5351,35 +6118,6 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
       </header>
 
       <main className="mat-container">
-        {isSignedInWithoutMatrimonyAdmin && (
-          <div
-            style={{
-              background: "#FEF3C7",
-              color: "#92400E",
-              border: "1px solid #FCD34D",
-              borderRadius: 10,
-              padding: "10px 14px",
-              marginBottom: 12,
-              fontSize: "0.84rem",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              flexWrap: "wrap"
-            }}
-          >
-            <span>
-              🔒 Signed in as <strong>{adminAuth?.email}</strong>, but <strong>💍 Matrimony Admin</strong> access is not enabled yet. Ask Master Admin to enable it in <strong>Main Admin Panel → Access Control</strong>.
-            </span>
-            <button
-              type="button"
-              className="mat-btn mat-btn-outline mat-btn-sm"
-              onClick={handleAdminLogout}
-            >
-              Sign Out
-            </button>
-          </div>
-        )}
         {adminEditSavedMsg && (
           <div
             style={{
@@ -6105,6 +6843,25 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                     </div>
                   )}
                 </div>
+
+                {/* Admin-Only Two-Way Matchmaking Proposals Tracker */}
+                {isAdmin && (
+                  <MatchProposalsTracker
+                    proposals={store.matchProposals || []}
+                    profiles={store.profiles || []}
+                    saving={saving}
+                    refreshing={refreshing}
+                    onRefresh={handleRefreshData}
+                    onUpdateProposal={handleUpdateMatchProposal}
+                    onDeleteProposal={handleDeleteMatchProposal}
+                    onViewProfile={(prof) => setAdminViewProfile(prof)}
+                    onLoadTestProfiles={handleLoad5x5TestProfiles}
+                    onOpenMatchmakingFor={(prof) => {
+                      setMatchBaseId(prof.profileId);
+                      setActiveTab("adminMatcher");
+                    }}
+                  />
+                )}
               </>
             )}
 
@@ -6216,21 +6973,146 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
             {activeTab === "register" && (
               <div className="mat-card">
                 {submittedProfileId ? (
-                  <div style={{ textAlign: "center", padding: "36px 16px" }}>
-                    <div style={{ fontSize: "3rem", marginBottom: 10 }}>🎉</div>
+                  <div style={{ textAlign: "center", padding: "28px 16px" }}>
+                    <div style={{ fontSize: "2.8rem", marginBottom: 8 }}>🎉</div>
                     <h2 style={{ color: "#15803D", margin: "0 0 8px 0" }}>{t.submitSuccessTitle}</h2>
-                    <p style={{ fontSize: "1rem", margin: "0 0 12px 0" }}>
+                    <p style={{ fontSize: "1.05rem", margin: "0 0 10px 0" }}>
                       {t.submitSuccessMsg}:{" "}
-                      <strong style={{ color: "#0D4B5E", fontSize: "1.15rem" }}>{submittedProfileId}</strong>
+                      <strong
+                        style={{
+                          color: "#0D4B5E",
+                          fontSize: "1.2rem",
+                          background: "#E0F2FE",
+                          padding: "3px 10px",
+                          borderRadius: 8
+                        }}
+                      >
+                        {submittedProfileId}
+                      </strong>
                     </p>
-                    <p style={{ color: "#64748B", maxWidth: 540, margin: "0 auto 22px auto", fontSize: "0.88rem" }}>
+                    <p style={{ color: "#64748B", maxWidth: 560, margin: "0 auto 18px auto", fontSize: "0.86rem", lineHeight: 1.5 }}>
                       {t.submitSuccessNote}
                     </p>
+
+                    {/* 1-Tap Save / Send Copy to User (WhatsApp & Bilingual PDF) */}
+                    {submittedProfileObj && (
+                      <div
+                        style={{
+                          maxWidth: 680,
+                          margin: "0 auto 20px auto",
+                          background: "#F0FDF4",
+                          border: "1.5px solid #86EFAC",
+                          borderRadius: 12,
+                          padding: "14px 16px",
+                          textAlign: "left"
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, color: "#166534", fontSize: "0.9rem", marginBottom: 10, textAlign: "center" }}>
+                          📲 {lang === "gu" ? "તમારા બાયોડેટાની કોપી અને પ્રોફાઇલ ID સાચવો / મોકલો" : "Save or Send Your Submitted Biodata Copy & Profile ID"}
+                        </div>
+                        <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap", marginBottom: 14 }}>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-success"
+                            onClick={() =>
+                              sendSubmittedBiodataToUserWhatsApp(
+                                submittedProfileObj,
+                                activeCustomFields,
+                                activeSupportTables,
+                                activeMasterTables
+                              )
+                            }
+                          >
+                            💬 {lang === "gu" ? "મારા WhatsApp પર મોકલો" : "Send Copy to My WhatsApp"}
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-teal"
+                            onClick={() =>
+                              exportSingleBiodataPdf(
+                                submittedProfileObj,
+                                activeCustomFields,
+                                activeSupportTables,
+                                activeMasterTables
+                              )
+                            }
+                          >
+                            📄 {lang === "gu" ? "મારો બાયોડેટા PDF ડાઉનલોડ કરો" : "Download My Biodata PDF"}
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline"
+                            style={{ borderColor: "#0D9488", color: "#0F766E", background: "#FFFFFF", fontWeight: 700 }}
+                            onClick={() =>
+                              shareSingleBiodataPdf(
+                                submittedProfileObj,
+                                activeCustomFields,
+                                activeSupportTables,
+                                activeMasterTables
+                              )
+                            }
+                          >
+                            📤 {lang === "gu" ? "WhatsApp પર PDF શેર કરો" : "Share PDF to WhatsApp"}
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline"
+                            style={{ borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                            onClick={() =>
+                              shareSingleBiodataImage(
+                                submittedProfileObj,
+                                activeCustomFields,
+                                activeSupportTables,
+                                activeMasterTables
+                              )
+                            }
+                          >
+                            🖼️ {lang === "gu" ? "WhatsApp પર ઈમેજ શેર કરો" : "Share Image to WhatsApp"}
+                          </button>
+                        </div>
+
+                        {/* Compact Submitted Summary Preview */}
+                        <div
+                          style={{
+                            background: "#FFFFFF",
+                            border: "1px solid #CBD5E1",
+                            borderRadius: 10,
+                            padding: "10px 12px",
+                            fontSize: "0.8rem",
+                            color: "#1E293B",
+                            display: "grid",
+                            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                            gap: "6px 14px"
+                          }}
+                        >
+                          <div><strong>Profile ID:</strong> {submittedProfileObj.profileId}</div>
+                          <div><strong>Name:</strong> {submittedProfileObj.fullName}{submittedProfileObj.guFields?.fullName ? ` (${submittedProfileObj.guFields.fullName})` : ""}</div>
+                          <div><strong>Surname:</strong> {submittedProfileObj.surname || "-"}</div>
+                          <div><strong>Gender / DOB:</strong> {submittedProfileObj.gender} • {submittedProfileObj.dob || "-"}</div>
+                          <div><strong>Current City:</strong> {submittedProfileObj.city || "-"}</div>
+                          <div><strong>Native Village:</strong> {submittedProfileObj.nativeVillage || "-"}</div>
+                          <div><strong>Education:</strong> {submittedProfileObj.education || "-"}</div>
+                          <div><strong>Occupation:</strong> {submittedProfileObj.occupation || "-"}</div>
+                          <div><strong>Mobile:</strong> {submittedProfileObj.mobile || "-"}</div>
+                          {submittedProfileObj.fatherName && (
+                            <div style={{ gridColumn: "1 / -1" }}><strong>Father:</strong> {submittedProfileObj.fatherName}</div>
+                          )}
+                          {submittedProfileObj.motherName && (
+                            <div style={{ gridColumn: "1 / -1" }}><strong>Mother:</strong> {submittedProfileObj.motherName}</div>
+                          )}
+                          {submittedProfileObj.siblings && (
+                            <div style={{ gridColumn: "1 / -1" }}><strong>Siblings:</strong> {submittedProfileObj.siblings}</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
                       <button
                         className="mat-btn mat-btn-primary"
                         onClick={() => {
                           setSubmittedProfileId("");
+                          setSubmittedProfileObj(null);
                           setForm(EMPTY_FORM);
                         }}
                       >
@@ -6889,10 +7771,19 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                             guFields: { ...(prev.guFields || {}), [k]: v }
                           }));
                         const guVal = (k) => form.guFields?.[k] || "";
+                        const stripStar = (str) => String(str || "").replace(/\s*\*+\s*$/g, "").trim();
                         const biLabel = (fieldKey, enFb, guFb) => {
-                          const eL = getBuiltInLabel(fieldKey, enFb, "en");
-                          const gL = getBuiltInLabel(fieldKey, guFb, "gu");
-                          return isEnPrimary ? `${eL}  •  ${gL}` : `${gL}  •  ${eL}`;
+                          const eL = stripStar(getBuiltInLabel(fieldKey, enFb, "en"));
+                          const gL = stripStar(getBuiltInLabel(fieldKey, guFb, "gu"));
+                          const isReq = isBuiltInRequired(fieldKey);
+                          const text = isEnPrimary ? `${eL}  •  ${gL}` : `${gL}  •  ${eL}`;
+                          return (
+                            <>
+                              <span>{text}</span>
+                              {isReq && <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>}
+                              {renderAdminMandatoryPill(fieldKey)}
+                            </>
+                          );
                         };
 
                         const handlePairedChange = (fieldKey, sideLang, val) => {
@@ -6931,9 +7822,10 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                           guPh,
                           opts = {}
                         ) => {
-                          const { required = false, multiline = false, isNotes = false } = opts;
-                          const eLabel = isNotes ? enFb : getBuiltInLabel(fieldKey, enFb, "en");
-                          const gLabel = isNotes ? guFb : getBuiltInLabel(fieldKey, guFb, "gu");
+                          const { multiline = false, isNotes = false } = opts;
+                          const isReq = isBuiltInRequired(fieldKey);
+                          const eLabel = stripStar(isNotes ? enFb : getBuiltInLabel(fieldKey, enFb, "en"));
+                          const gLabel = stripStar(isNotes ? guFb : getBuiltInLabel(fieldKey, guFb, "gu"));
                           const isBusy = Boolean(translatingFields[`split_${fieldKey}`]);
 
                           const firstSide = isEnPrimary ? "en" : "gu";
@@ -6950,11 +7842,69 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                                 : isPrimaryBox
                                 ? "🇮🇳 ગુજરાતી (મુખ્ય ભાષા)"
                                 : "🇮🇳 ગુજરાતી (ઓટો — સુધારી શકાય)";
+                            const triggerManualTranslate = () => {
+                              const srcSide = side === "en" ? "gu" : "en";
+                              const srcVal = srcSide === "en" ? form[fieldKey] || "" : guVal(fieldKey);
+                              if (!String(srcVal).trim()) return;
+                              const dir = srcSide === "en" ? "enToGu" : "guToEn";
+                              scheduleAutoTranslate(`split_${fieldKey}`, srcVal, dir, (translated) => {
+                                if (srcSide === "en") {
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    guFields: { ...(prev.guFields || {}), [fieldKey]: translated }
+                                  }));
+                                } else {
+                                  setForm((prev) => ({ ...prev, [fieldKey]: translated }));
+                                }
+                              });
+                            };
+                            const handleBlurEnsureTranslate = () => {
+                              if (!isPrimaryBox || !autoTranslateEnabled) return;
+                              const curPrimary = side === "en" ? form[fieldKey] || "" : guVal(fieldKey);
+                              const curOther = side === "en" ? guVal(fieldKey) : form[fieldKey] || "";
+                              if (String(curPrimary).trim() && !String(curOther).trim()) {
+                                const dir = side === "en" ? "enToGu" : "guToEn";
+                                scheduleAutoTranslate(`split_${fieldKey}`, curPrimary, dir, (translated) => {
+                                  if (side === "en") {
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      guFields: { ...(prev.guFields || {}), [fieldKey]: translated }
+                                    }));
+                                  } else {
+                                    setForm((prev) => ({ ...prev, [fieldKey]: translated }));
+                                  }
+                                });
+                              }
+                            };
                             return (
                               <div className={`mat-bf-lang-box ${isPrimaryBox ? "primary" : "secondary"}`}>
                                 <div className={`mat-bf-lang-tag ${isPrimaryBox ? "primary" : "secondary"}`}>
                                   <span>{tagText}</span>
-                                  {!isPrimaryBox && isBusy && <span>⏳ Translating...</span>}
+                                  {!isPrimaryBox && (
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                      {isBusy ? (
+                                        <span>⏳</span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={triggerManualTranslate}
+                                          title="Translate now"
+                                          style={{
+                                            border: "1px solid #F59E0B",
+                                            background: "#FEF3C7",
+                                            color: "#92400E",
+                                            borderRadius: 6,
+                                            padding: "1px 6px",
+                                            fontSize: "0.68rem",
+                                            fontWeight: 700,
+                                            cursor: "pointer"
+                                          }}
+                                        >
+                                          🌐 Translate
+                                        </button>
+                                      )}
+                                    </span>
+                                  )}
                                 </div>
                                 {multiline ? (
                                   <textarea
@@ -6962,14 +7912,16 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                                     className="mat-textarea"
                                     value={val}
                                     onChange={(e) => handlePairedChange(fieldKey, side, e.target.value)}
+                                    onBlur={handleBlurEnsureTranslate}
                                     placeholder={ph}
                                   />
                                 ) : (
                                   <input
                                     className="mat-input"
-                                    required={required && side === "en"}
+                                    required={isReq && side === "en"}
                                     value={val}
                                     onChange={(e) => handlePairedChange(fieldKey, side, e.target.value)}
+                                    onBlur={handleBlurEnsureTranslate}
                                     placeholder={ph}
                                   />
                                 )}
@@ -6977,10 +7929,20 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                             );
                           };
 
+                          if (!canShowFieldInBilingualForm(fieldKey)) return null;
                           return (
-                            <div className="mat-bf-pair-card" key={fieldKey}>
+                            <div
+                              className={`mat-bf-pair-card${validationErrors?.[fieldKey] ? " mat-field-invalid" : ""}`}
+                              key={fieldKey}
+                              data-field-key={fieldKey}
+                              style={getAdminHiddenStyle(fieldKey)}
+                            >
                               <div className="mat-bf-pair-head">
-                                <span>{isEnPrimary ? `${eLabel}  •  ${gLabel}` : `${gLabel}  •  ${eLabel}`}</span>
+                                <span>
+                                  {isEnPrimary ? `${eLabel}  •  ${gLabel}` : `${gLabel}  •  ${eLabel}`}
+                                  {isReq && <span style={{ color: "#DC2626", fontWeight: 800 }}> *</span>}
+                                  {renderAdminMandatoryPill(fieldKey)}
+                                </span>
                               </div>
                               <div className="mat-bf-pair-inputs">
                                 {renderSideBox(firstSide, true)}
@@ -7085,287 +8047,454 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
 
                             {/* SECTION 1: PERSONAL DETAILS */}
                             <div className="mat-bf-section">
-                              <div className="mat-bf-section-title">
+                              <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                 <span>{isEnPrimary ? `${enT.secPersonal}  •  ${guT.secPersonal}` : `${guT.secPersonal}  •  ${enT.secPersonal}`}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="mat-btn mat-btn-outline mat-btn-sm"
+                                    style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                    onClick={() => handleOpenAddFieldModal("personal")}
+                                  >
+                                    + Add Field
+                                  </button>
+                                )}
                               </div>
                               {renderPairedTextField("fullName", enT.lblFullName, guT.lblFullName, enT.phFullName, guT.phFullName, { required: true })}
                               <div className="mat-bf-shared-grid">
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("surname", enT.lblSurname, guT.lblSurname)}</label>
-                                  <MasterSelectInput
-                                    required
-                                    value={form.surname}
-                                    onChange={(val) => handleMasterFieldSelect("surname", "surnames", val)}
-                                    options={activeMasterData.surnames}
-                                    placeholder={isEnPrimary ? enT.surname : guT.surname}
-                                    allowOther={isMasterAllowOther("surnames", "surname")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("surnames")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("gender", enT.lblGender, guT.lblGender)}</label>
-                                  <select
-                                    className="mat-select"
-                                    value={form.gender}
-                                    onChange={(e) => setForm({ ...form, gender: e.target.value })}
-                                  >
-                                    <option value="Male">{enT.genderMale} / {guT.genderMale}</option>
-                                    <option value="Female">{enT.genderFemale} / {guT.genderFemale}</option>
-                                  </select>
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">
-                                    {biLabel("dob", enT.lblDob, guT.lblDob)}{" "}
-                                    {form.dob && calculateAge(form.dob) !== null && (
-                                      <span style={{ color: "#0D4B5E" }}>({calculateAge(form.dob)} {isEnPrimary ? enT.yrs : guT.yrs})</span>
+                                {canShowFieldInBilingualForm("surname") && (
+                                  <div className={`mat-field${validationErrors?.surname ? " mat-field-invalid" : ""}`} data-field-key="surname" style={getAdminHiddenStyle("surname")}>
+                                    <label className="mat-label">{biLabel("surname", enT.lblSurname, guT.lblSurname)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("surname")}
+                                      hasError={Boolean(validationErrors?.surname)}
+                                      value={form.surname}
+                                      onChange={(val) => handleMasterFieldSelect("surname", "surnames", val)}
+                                      options={activeMasterData.surnames}
+                                      placeholder={isEnPrimary ? enT.surname : guT.surname}
+                                      allowOther={isMasterAllowOther("surnames", "surname")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("surnames")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("gender") && (
+                                  <div className={`mat-field${validationErrors?.gender ? " mat-field-invalid" : ""}`} data-field-key="gender" style={getAdminHiddenStyle("gender")}>
+                                    <label className="mat-label">{biLabel("gender", enT.lblGender, guT.lblGender)}</label>
+                                    <select
+                                      className="mat-select"
+                                      value={form.gender}
+                                      onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                                    >
+                                      <option value="Male">{enT.genderMale} / {guT.genderMale}</option>
+                                      <option value="Female">{enT.genderFemale} / {guT.genderFemale}</option>
+                                    </select>
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("dob") && (
+                                  <div className={`mat-field${validationErrors?.dob ? " mat-field-invalid" : ""}`} data-field-key="dob" style={getAdminHiddenStyle("dob")}>
+                                    <label className="mat-label">
+                                      {biLabel("dob", enT.lblDob, guT.lblDob)}{" "}
+                                      {form.dob && calculateAge(form.dob) !== null && (
+                                        <span style={{ color: "#0D4B5E" }}>({calculateAge(form.dob)} {isEnPrimary ? enT.yrs : guT.yrs})</span>
+                                      )}
+                                    </label>
+                                    <input
+                                      type="date"
+                                      className="mat-input"
+                                      required={isBuiltInRequired("dob")}
+                                      value={form.dob}
+                                      onChange={(e) => setForm({ ...form, dob: e.target.value })}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("height") && (
+                                  <div className={`mat-field${validationErrors?.height ? " mat-field-invalid" : ""}`} data-field-key="height" style={getAdminHiddenStyle("height")}>
+                                    <label className="mat-label">{biLabel("height", enT.lblHeight, guT.lblHeight)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("height")}
+                                      hasError={Boolean(validationErrors?.height)}
+                                      value={form.height}
+                                      onChange={(val) => setForm({ ...form, height: val })}
+                                      options={activeMasterData.heights}
+                                      placeholder={isEnPrimary ? enT.height : guT.height}
+                                      allowOther={isMasterAllowOther("heights", "height")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("heights")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("maritalStatus") && (
+                                  <div className={`mat-field${validationErrors?.maritalStatus ? " mat-field-invalid" : ""}`} data-field-key="maritalStatus" style={getAdminHiddenStyle("maritalStatus")}>
+                                    <label className="mat-label">{biLabel("maritalStatus", enT.lblMarital, guT.lblMarital)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("maritalStatus")}
+                                      hasError={Boolean(validationErrors?.maritalStatus)}
+                                      value={form.maritalStatus}
+                                      onChange={(val) => setForm({ ...form, maritalStatus: val })}
+                                      options={activeMasterData.maritalStatuses}
+                                      placeholder={isEnPrimary ? enT.maritalStatus : guT.maritalStatus}
+                                      allowOther={isMasterAllowOther("maritalStatuses", "maritalStatus")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("maritalStatuses")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("diet") && (
+                                  <div className={`mat-field${validationErrors?.diet ? " mat-field-invalid" : ""}`} data-field-key="diet" style={getAdminHiddenStyle("diet")}>
+                                    <label className="mat-label">{biLabel("diet", enT.lblDiet, guT.lblDiet)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("diet")}
+                                      hasError={Boolean(validationErrors?.diet)}
+                                      value={form.diet}
+                                      onChange={(val) => setForm({ ...form, diet: val })}
+                                      options={activeMasterData.diets}
+                                      placeholder={isEnPrimary ? enT.lblDiet : guT.lblDiet}
+                                      allowOther={isMasterAllowOther("diets", "diet")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("diets")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("photo") && (
+                                  <div className={`mat-field${validationErrors?.photo ? " mat-field-invalid" : ""}`} data-field-key="photo" style={getAdminHiddenStyle("photo")}>
+                                    <label className="mat-label">{biLabel("photo", enT.lblPhoto, guT.lblPhoto)}</label>
+                                    <input type="file" accept="image/*" className="mat-input" onChange={handlePhotoUpload} />
+                                    {form.photo && (
+                                      <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8 }}>
+                                        <img src={form.photo} alt="Preview" className="mat-thumb" />
+                                        <button
+                                          type="button"
+                                          className="mat-btn mat-btn-outline mat-btn-sm"
+                                          onClick={() => setForm({ ...form, photo: "" })}
+                                        >
+                                          {isEnPrimary ? enT.removePhoto : guT.removePhoto}
+                                        </button>
+                                      </div>
                                     )}
-                                  </label>
-                                  <input
-                                    type="date"
-                                    className="mat-input"
-                                    required
-                                    value={form.dob}
-                                    onChange={(e) => setForm({ ...form, dob: e.target.value })}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("height", enT.lblHeight, guT.lblHeight)}</label>
-                                  <MasterSelectInput
-                                    value={form.height}
-                                    onChange={(val) => setForm({ ...form, height: val })}
-                                    options={activeMasterData.heights}
-                                    placeholder={isEnPrimary ? enT.height : guT.height}
-                                    allowOther={isMasterAllowOther("heights", "height")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("heights")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("maritalStatus", enT.lblMarital, guT.lblMarital)}</label>
-                                  <MasterSelectInput
-                                    value={form.maritalStatus}
-                                    onChange={(val) => setForm({ ...form, maritalStatus: val })}
-                                    options={activeMasterData.maritalStatuses}
-                                    placeholder={isEnPrimary ? enT.maritalStatus : guT.maritalStatus}
-                                    allowOther={isMasterAllowOther("maritalStatuses", "maritalStatus")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("maritalStatuses")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("diet", enT.lblDiet, guT.lblDiet)}</label>
-                                  <MasterSelectInput
-                                    value={form.diet}
-                                    onChange={(val) => setForm({ ...form, diet: val })}
-                                    options={activeMasterData.diets}
-                                    placeholder={isEnPrimary ? enT.lblDiet : guT.lblDiet}
-                                    allowOther={isMasterAllowOther("diets", "diet")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("diets")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("photo", enT.lblPhoto, guT.lblPhoto)}</label>
-                                  <input type="file" accept="image/*" className="mat-input" onChange={handlePhotoUpload} />
-                                  {form.photo && (
-                                    <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8 }}>
-                                      <img src={form.photo} alt="Preview" className="mat-thumb" />
-                                      <button
-                                        type="button"
-                                        className="mat-btn mat-btn-outline mat-btn-sm"
-                                        onClick={() => setForm({ ...form, photo: "" })}
-                                      >
-                                        {isEnPrimary ? enT.removePhoto : guT.removePhoto}
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
+                                  </div>
+                                )}
+                                {renderCustomFieldsForSection("personal", { bilingual: true, primaryL: primaryLang })}
                               </div>
                             </div>
 
                             {/* SECTION 2: COMMUNITY & LOCATION */}
                             <div className="mat-bf-section">
-                              <div className="mat-bf-section-title">
+                              <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                 <span>{isEnPrimary ? `${enT.secCommunity}  •  ${guT.secCommunity}` : `${guT.secCommunity}  •  ${enT.secCommunity}`}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="mat-btn mat-btn-outline mat-btn-sm"
+                                    style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                    onClick={() => handleOpenAddFieldModal("community")}
+                                  >
+                                    + Add Field
+                                  </button>
+                                )}
                               </div>
                               <div className="mat-bf-shared-grid">
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("city", enT.lblCity, guT.lblCity)}</label>
-                                  <MasterSelectInput
-                                    value={form.city}
-                                    onChange={(val) => handleMasterFieldSelect("city", "cities", val)}
-                                    options={activeMasterData.cities}
-                                    placeholder={isEnPrimary ? enT.city : guT.city}
-                                    allowOther={isMasterAllowOther("cities", "city")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("cities")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("nativeVillage", enT.lblNativeVillage, guT.lblNativeVillage)}</label>
-                                  <MasterSelectInput
-                                    value={form.nativeVillage}
-                                    onChange={(val) => handleMasterFieldSelect("nativeVillage", "nativeVillages", val)}
-                                    options={activeMasterData.nativeVillages}
-                                    placeholder={isEnPrimary ? enT.nativeVillage : guT.nativeVillage}
-                                    allowOther={isMasterAllowOther("nativeVillages", "nativeVillage")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("nativeVillages")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("mosalSurname", enT.lblMosalSurname, guT.lblMosalSurname)}</label>
-                                  <MasterSelectInput
-                                    value={form.mosalSurname}
-                                    onChange={(val) => handleMosalPartChange("mosalSurname", val)}
-                                    options={activeMasterData.surnames}
-                                    placeholder={isEnPrimary ? enT.mosalSurname : guT.mosalSurname}
-                                    allowOther={isMasterAllowOther("surnames", "mosalSurname")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("surnames")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("mosalVillage", enT.lblMosalVillage, guT.lblMosalVillage)}</label>
-                                  <MasterSelectInput
-                                    value={form.mosalVillage}
-                                    onChange={(val) => handleMosalPartChange("mosalVillage", val)}
-                                    options={activeMasterData.nativeVillages}
-                                    placeholder={isEnPrimary ? enT.mosalVillage : guT.mosalVillage}
-                                    allowOther={isMasterAllowOther("nativeVillages", "mosalVillage")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("nativeVillages")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("gotra", enT.lblGotra, guT.lblGotra)}</label>
-                                  <MasterSelectInput
-                                    value={form.gotra}
-                                    onChange={(val) => handleMasterFieldSelect("gotra", "gotras", val)}
-                                    options={activeMasterData.gotras}
-                                    placeholder={isEnPrimary ? enT.lblGotra : guT.lblGotra}
-                                    allowOther={isMasterAllowOther("gotras", "gotra")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("gotras")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
+                                {canShowFieldInBilingualForm("city") && (
+                                  <div className={`mat-field${validationErrors?.city ? " mat-field-invalid" : ""}`} data-field-key="city" style={getAdminHiddenStyle("city")}>
+                                    <label className="mat-label">{biLabel("city", enT.lblCity, guT.lblCity)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("city")}
+                                      hasError={Boolean(validationErrors?.city)}
+                                      value={form.city}
+                                      onChange={(val) => handleMasterFieldSelect("city", "cities", val)}
+                                      options={activeMasterData.cities}
+                                      placeholder={isEnPrimary ? enT.city : guT.city}
+                                      allowOther={isMasterAllowOther("cities", "city")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("cities")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("nativeVillage") && (
+                                  <div className={`mat-field${validationErrors?.nativeVillage ? " mat-field-invalid" : ""}`} data-field-key="nativeVillage" style={getAdminHiddenStyle("nativeVillage")}>
+                                    <label className="mat-label">{biLabel("nativeVillage", enT.lblNativeVillage, guT.lblNativeVillage)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("nativeVillage")}
+                                      hasError={Boolean(validationErrors?.nativeVillage)}
+                                      value={form.nativeVillage}
+                                      onChange={(val) => handleMasterFieldSelect("nativeVillage", "nativeVillages", val)}
+                                      options={activeMasterData.nativeVillages}
+                                      placeholder={isEnPrimary ? enT.nativeVillage : guT.nativeVillage}
+                                      allowOther={isMasterAllowOther("nativeVillages", "nativeVillage")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("nativeVillages")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("mosalSurname") && (
+                                  <div className={`mat-field${validationErrors?.mosalSurname ? " mat-field-invalid" : ""}`} data-field-key="mosalSurname" style={getAdminHiddenStyle("mosalSurname")}>
+                                    <label className="mat-label">{biLabel("mosalSurname", enT.lblMosalSurname, guT.lblMosalSurname)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("mosalSurname")}
+                                      hasError={Boolean(validationErrors?.mosalSurname)}
+                                      value={form.mosalSurname}
+                                      onChange={(val) => handleMosalPartChange("mosalSurname", val)}
+                                      options={activeMasterData.surnames}
+                                      placeholder={isEnPrimary ? enT.mosalSurname : guT.mosalSurname}
+                                      allowOther={isMasterAllowOther("surnames", "mosalSurname")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("surnames")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("mosalVillage") && (
+                                  <div className={`mat-field${validationErrors?.mosalVillage ? " mat-field-invalid" : ""}`} data-field-key="mosalVillage" style={getAdminHiddenStyle("mosalVillage")}>
+                                    <label className="mat-label">{biLabel("mosalVillage", enT.lblMosalVillage, guT.lblMosalVillage)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("mosalVillage")}
+                                      hasError={Boolean(validationErrors?.mosalVillage)}
+                                      value={form.mosalVillage}
+                                      onChange={(val) => handleMosalPartChange("mosalVillage", val)}
+                                      options={activeMasterData.nativeVillages}
+                                      placeholder={isEnPrimary ? enT.mosalVillage : guT.mosalVillage}
+                                      allowOther={isMasterAllowOther("nativeVillages", "mosalVillage")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("nativeVillages")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("gotra") && (
+                                  <div className={`mat-field${validationErrors?.gotra ? " mat-field-invalid" : ""}`} data-field-key="gotra" style={getAdminHiddenStyle("gotra")}>
+                                    <label className="mat-label">{biLabel("gotra", enT.lblGotra, guT.lblGotra)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("gotra")}
+                                      hasError={Boolean(validationErrors?.gotra)}
+                                      value={form.gotra}
+                                      onChange={(val) => handleMasterFieldSelect("gotra", "gotras", val)}
+                                      options={activeMasterData.gotras}
+                                      placeholder={isEnPrimary ? enT.lblGotra : guT.lblGotra}
+                                      allowOther={isMasterAllowOther("gotras", "gotra")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("gotras")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {renderCustomFieldsForSection("community", { bilingual: true, primaryL: primaryLang })}
                               </div>
                               {renderPairedTextField("currentAddress", enT.lblCurrentAddress, guT.lblCurrentAddress, enT.phCurrentAddress, guT.phCurrentAddress, { multiline: true })}
-                              <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.84rem", fontWeight: 600 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(form.isNri)}
-                                  onChange={(e) => setForm({ ...form, isNri: e.target.checked })}
-                                />
-                                🌍 {biLabel("isNri", enT.lblNri, guT.lblNri)}
-                              </label>
+                              {canShowFieldInBilingualForm("isNri") && (
+                                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.84rem", fontWeight: 600, ...(getAdminHiddenStyle("isNri") || {}) }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(form.isNri)}
+                                    onChange={(e) => setForm({ ...form, isNri: e.target.checked })}
+                                  />
+                                  🌍 {biLabel("isNri", enT.lblNri, guT.lblNri)}
+                                </label>
+                              )}
                             </div>
 
                             {/* SECTION 3: EDUCATION & CAREER */}
                             <div className="mat-bf-section">
-                              <div className="mat-bf-section-title">
+                              <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                 <span>{isEnPrimary ? `${enT.secCareer}  •  ${guT.secCareer}` : `${guT.secCareer}  •  ${enT.secCareer}`}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="mat-btn mat-btn-outline mat-btn-sm"
+                                    style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                    onClick={() => handleOpenAddFieldModal("career")}
+                                  >
+                                    + Add Field
+                                  </button>
+                                )}
                               </div>
                               <div className="mat-bf-shared-grid">
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("education", enT.lblEducation, guT.lblEducation)}</label>
-                                  <MasterSelectInput
-                                    value={form.education}
-                                    onChange={(val) => handleMasterFieldSelect("education", "educations", val)}
-                                    options={activeMasterData.educations}
-                                    placeholder={isEnPrimary ? enT.education : guT.education}
-                                    allowOther={isMasterAllowOther("educations", "education")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("educations")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("occupation", enT.lblOccupation, guT.lblOccupation)}</label>
-                                  <MasterSelectInput
-                                    value={form.occupation}
-                                    onChange={(val) => handleMasterFieldSelect("occupation", "occupations", val)}
-                                    options={activeMasterData.occupations}
-                                    placeholder={isEnPrimary ? enT.occupation : guT.occupation}
-                                    allowOther={isMasterAllowOther("occupations", "occupation")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("occupations")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("income", enT.lblIncome, guT.lblIncome)}</label>
-                                  <MasterSelectInput
-                                    value={form.income}
-                                    onChange={(val) => setForm({ ...form, income: val })}
-                                    options={activeMasterData.incomes}
-                                    placeholder={isEnPrimary ? enT.lblIncome : guT.lblIncome}
-                                    allowOther={isMasterAllowOther("incomes", "income")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("incomes")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
+                                {canShowFieldInBilingualForm("education") && (
+                                  <div className={`mat-field${validationErrors?.education ? " mat-field-invalid" : ""}`} data-field-key="education" style={getAdminHiddenStyle("education")}>
+                                    <label className="mat-label">{biLabel("education", enT.lblEducation, guT.lblEducation)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("education")}
+                                      hasError={Boolean(validationErrors?.education)}
+                                      value={form.education}
+                                      onChange={(val) => handleMasterFieldSelect("education", "educations", val)}
+                                      options={activeMasterData.educations}
+                                      placeholder={isEnPrimary ? enT.education : guT.education}
+                                      allowOther={isMasterAllowOther("educations", "education")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("educations")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("occupation") && (
+                                  <div className={`mat-field${validationErrors?.occupation ? " mat-field-invalid" : ""}`} data-field-key="occupation" style={getAdminHiddenStyle("occupation")}>
+                                    <label className="mat-label">{biLabel("occupation", enT.lblOccupation, guT.lblOccupation)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("occupation")}
+                                      hasError={Boolean(validationErrors?.occupation)}
+                                      value={form.occupation}
+                                      onChange={(val) => handleMasterFieldSelect("occupation", "occupations", val)}
+                                      options={activeMasterData.occupations}
+                                      placeholder={isEnPrimary ? enT.occupation : guT.occupation}
+                                      allowOther={isMasterAllowOther("occupations", "occupation")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("occupations")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("income") && (
+                                  <div className={`mat-field${validationErrors?.income ? " mat-field-invalid" : ""}`} data-field-key="income" style={getAdminHiddenStyle("income")}>
+                                    <label className="mat-label">{biLabel("income", enT.lblIncome, guT.lblIncome)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("income")}
+                                      hasError={Boolean(validationErrors?.income)}
+                                      value={form.income}
+                                      onChange={(val) => setForm({ ...form, income: val })}
+                                      options={activeMasterData.incomes}
+                                      placeholder={isEnPrimary ? enT.lblIncome : guT.lblIncome}
+                                      allowOther={isMasterAllowOther("incomes", "income")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("incomes")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {renderCustomFieldsForSection("career", { bilingual: true, primaryL: primaryLang })}
                               </div>
                               {renderPairedTextField("company", enT.lblCompany, guT.lblCompany, enT.phCompany, guT.phCompany)}
                             </div>
 
                             {/* SECTION 4: FAMILY & CONTACT */}
                             <div className="mat-bf-section">
-                              <div className="mat-bf-section-title">
+                              <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                 <span>{isEnPrimary ? `${enT.secFamily}  •  ${guT.secFamily}` : `${guT.secFamily}  •  ${enT.secFamily}`}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="mat-btn mat-btn-outline mat-btn-sm"
+                                    style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                    onClick={() => handleOpenAddFieldModal("family")}
+                                  >
+                                    + Add Field
+                                  </button>
+                                )}
                               </div>
                               {renderFamilyPersonCard("father", { bilingual: true, primaryL: primaryLang })}
                               {renderFamilyPersonCard("mother", { bilingual: true, primaryL: primaryLang })}
                               {renderSiblingsRepeaterCard({ bilingual: true, primaryL: primaryLang })}
                               <div className="mat-bf-shared-grid">
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("managedBy", enT.lblManagedBy, guT.lblManagedBy)}</label>
-                                  <MasterSelectInput
-                                    value={form.managedBy}
-                                    onChange={(val) => setForm({ ...form, managedBy: val })}
-                                    options={activeMasterData.managedBys}
-                                    placeholder={isEnPrimary ? enT.lblManagedBy : guT.lblManagedBy}
-                                    allowOther={isMasterAllowOther("managedBys", "managedBy")}
-                                    lang={primaryLang}
-                                    optionLabels={getMasterOptionLabels("managedBys")}
-                                    bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("mobile", enT.lblMobile, guT.lblMobile)}</label>
-                                  <input
-                                    type="tel"
-                                    className="mat-input"
-                                    required
-                                    value={form.mobile}
-                                    onChange={(e) => setForm({ ...form, mobile: e.target.value })}
-                                    placeholder={isEnPrimary ? enT.phMobile : guT.phMobile}
-                                  />
-                                </div>
-                                <div className="mat-field">
-                                  <label className="mat-label">{biLabel("email", enT.lblEmail, guT.lblEmail)}</label>
-                                  <input
-                                    type="email"
-                                    className="mat-input"
-                                    value={form.email}
-                                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                                    placeholder={isEnPrimary ? enT.phEmail : guT.phEmail}
-                                  />
-                                </div>
+                                {canShowFieldInBilingualForm("managedBy") && (
+                                  <div className={`mat-field${validationErrors?.managedBy ? " mat-field-invalid" : ""}`} data-field-key="managedBy" style={getAdminHiddenStyle("managedBy")}>
+                                    <label className="mat-label">{biLabel("managedBy", enT.lblManagedBy, guT.lblManagedBy)}</label>
+                                    <MasterSelectInput
+                                      required={isBuiltInRequired("managedBy")}
+                                      hasError={Boolean(validationErrors?.managedBy)}
+                                      value={form.managedBy}
+                                      onChange={(val) => setForm({ ...form, managedBy: val })}
+                                      options={activeMasterData.managedBys}
+                                      placeholder={isEnPrimary ? enT.lblManagedBy : guT.lblManagedBy}
+                                      allowOther={isMasterAllowOther("managedBys", "managedBy")}
+                                      lang={primaryLang}
+                                      optionLabels={getMasterOptionLabels("managedBys")}
+                                      bilingualDisplay={isEnPrimary ? "enFirst" : "guFirst"}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("mobile") && (
+                                  <div className={`mat-field${validationErrors?.mobile ? " mat-field-invalid" : ""}`} data-field-key="mobile" style={getAdminHiddenStyle("mobile")}>
+                                    <label className="mat-label">{biLabel("mobile", enT.lblMobile, guT.lblMobile)}</label>
+                                    <input
+                                      type="tel"
+                                      className="mat-input"
+                                      required={isBuiltInRequired("mobile")}
+                                      value={form.mobile}
+                                      onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                                      placeholder={isEnPrimary ? enT.phMobile : guT.phMobile}
+                                    />
+                                  </div>
+                                )}
+                                {canShowFieldInBilingualForm("email") && (
+                                  <div className={`mat-field${validationErrors?.email ? " mat-field-invalid" : ""}`} data-field-key="email" style={getAdminHiddenStyle("email")}>
+                                    <label className="mat-label">{biLabel("email", enT.lblEmail, guT.lblEmail)}</label>
+                                    <input
+                                      type="email"
+                                      className="mat-input"
+                                      value={form.email}
+                                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                                      placeholder={isEnPrimary ? enT.phEmail : guT.phEmail}
+                                    />
+                                  </div>
+                                )}
+                                {renderCustomFieldsForSection("family", { bilingual: true, primaryL: primaryLang })}
                               </div>
                               {renderPairedTextField("notes", enT.lblNotes, guT.lblNotes, enT.phNotes, guT.phNotes, { multiline: true, isNotes: true })}
                             </div>
+
+                            {/* CUSTOM SECTIONS ADDED BY ADMIN */}
+                            {activeCustomSections.map((cs) => {
+                              const csFields = renderCustomFieldsForSection(cs.id, { bilingual: true, primaryL: primaryLang });
+                              if (!csFields && !isAdmin) return null;
+                              const csTitle =
+                                cs.titleGu && cs.titleGu !== cs.titleEn
+                                  ? isEnPrimary
+                                    ? `${cs.titleEn}  •  ${cs.titleGu}`
+                                    : `${cs.titleGu}  •  ${cs.titleEn}`
+                                  : cs.titleEn || cs.id;
+                              return (
+                                <div className="mat-bf-section" key={cs.id}>
+                                  <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                    <span>{csTitle}</span>
+                                    {isAdmin && (
+                                      <button
+                                        type="button"
+                                        className="mat-btn mat-btn-outline mat-btn-sm"
+                                        style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                        onClick={() => handleOpenAddFieldModal(cs.id)}
+                                      >
+                                        + Add Field
+                                      </button>
+                                    )}
+                                  </div>
+                                  {csFields ? (
+                                    <div className="mat-bf-shared-grid">{csFields}</div>
+                                  ) : (
+                                    <div style={{ fontSize: "0.8rem", color: "#64748B", padding: "4px 2px" }}>
+                                      Click <strong>+ Add Field</strong> above to add fields to this section.
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {/* ADDITIONAL CUSTOM FIELDS (SECTION: extra) */}
+                            {(() => {
+                              const extraFields = renderCustomFieldsForSection("extra", { bilingual: true, primaryL: primaryLang });
+                              if (!extraFields) return null;
+                              return (
+                                <div className="mat-bf-section">
+                                  <div className="mat-bf-section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                    <span>{isEnPrimary ? "Additional Details  •  વધારાની વિગતો" : "વધારાની વિગતો  •  Additional Details"}</span>
+                                    {isAdmin && (
+                                      <button
+                                        type="button"
+                                        className="mat-btn mat-btn-outline mat-btn-sm"
+                                        style={{ padding: "2px 9px", fontSize: "0.72rem", borderColor: "#0D9488", color: "#0F766E", background: "#F0FDFA" }}
+                                        onClick={() => handleOpenAddFieldModal("extra")}
+                                      >
+                                        + Add Field
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="mat-bf-shared-grid">{extraFields}</div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })()
@@ -8410,6 +9539,41 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                           </button>
                           <button
                             type="button"
+                            className="mat-btn mat-btn-success mat-btn-sm"
+                            onClick={() => {
+                              shareSingleBiodataWhatsAppText(ap, activeCustomFields, activeSupportTables, activeMasterTables);
+                              closePopup();
+                            }}
+                            title="Share Biodata on WhatsApp as English & Gujarati Text"
+                          >
+                            📤 Share WA Text
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ borderColor: "#0D9488", color: "#0F766E", fontWeight: 700 }}
+                            onClick={() => {
+                              shareSingleBiodataPdf(ap, activeCustomFields, activeSupportTables, activeMasterTables);
+                              closePopup();
+                            }}
+                            title="Share Bilingual PDF via WhatsApp / Device Share"
+                          >
+                            📤 Share PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                            onClick={() => {
+                              shareSingleBiodataImage(ap, activeCustomFields, activeSupportTables, activeMasterTables);
+                              closePopup();
+                            }}
+                            title="Share Biodata as Image on WhatsApp (visible directly in chat)"
+                          >
+                            🖼️ Share Image
+                          </button>
+                          <button
+                            type="button"
                             className="mat-btn mat-btn-danger mat-btn-sm"
                             onClick={() => {
                               closePopup();
@@ -9021,7 +10185,7 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                           <button
                             type="button"
                             className="mat-btn mat-btn-teal mat-btn-sm"
-                            style={{ flex: 1, minWidth: 115, padding: "5px 8px", fontSize: "0.74rem", justifyContent: "center" }}
+                            style={{ flex: 1, minWidth: 105, padding: "5px 8px", fontSize: "0.74rem", justifyContent: "center" }}
                             disabled={checkedMatchProfiles.length === 0}
                             title={
                               checkedMatchProfiles.length === 0
@@ -9031,6 +10195,33 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                             onClick={() => handleSendMatchesWhatsAppPdf(checkedMatchProfiles)}
                           >
                             📄 Send PDF ({checkedMatchProfiles.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ flex: 1, minWidth: 105, padding: "5px 8px", fontSize: "0.74rem", justifyContent: "center", borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                            disabled={checkedMatchProfiles.length === 0}
+                            title={
+                              checkedMatchProfiles.length === 0
+                                ? "Tick 1 or more Proposed Matches below first"
+                                : `Send ${checkedMatchProfiles.length} selected match(es) to ${matchBaseProfile.fullName} as Biodata Image(s)`
+                            }
+                            onClick={() => handleSendMatchesWhatsAppImage(checkedMatchProfiles)}
+                          >
+                            🖼️ Send Image ({checkedMatchProfiles.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ flex: 1, minWidth: 105, padding: "5px 8px", fontSize: "0.74rem", justifyContent: "center", borderColor: "#7C3AED", color: "#5B21B6", background: "#F5F3FF", fontWeight: 700 }}
+                            disabled={checkedMatchProfiles.length === 0 || saving}
+                            title="Log selected match(es) as Shortlisted / Informed without opening WhatsApp"
+                            onClick={async () => {
+                              await handleLogMatchProposals(matchBaseProfile, checkedMatchProfiles, "Shortlisted / Manual");
+                              flashMatchShareNotice(`📌 Logged ${checkedMatchProfiles.length} shortlisted proposal(s) for ${matchBaseProfile.fullName} in Dashboard Tracker!`);
+                            }}
+                          >
+                            📌 Shortlist &amp; Log ({checkedMatchProfiles.length})
                           </button>
                         </div>
                         {matchShareNotice && (
@@ -9143,6 +10334,38 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                                         ✓ Selected
                                       </span>
                                     )}
+                                    {(() => {
+                                      const existingProp = (store.matchProposals || []).find(
+                                        (mp) =>
+                                          mp.toProfileId === matchBaseProfile?.profileId &&
+                                          mp.proposedProfileId === cand.profileId
+                                      );
+                                      if (!existingProp) return null;
+                                      const resp = existingProp.response || "pending";
+                                      const stStyle =
+                                        resp === "yes"
+                                          ? { bg: "#DCFCE7", color: "#166534", txt: "✅ Yes" }
+                                          : resp === "no"
+                                          ? { bg: "#FEE2E2", color: "#991B1B", txt: "❌ No" }
+                                          : resp === "on_hold"
+                                          ? { bg: "#E0F2FE", color: "#0369A1", txt: "⏸️ Hold" }
+                                          : { bg: "#FEF3C7", color: "#92400E", txt: "📤 Sent" };
+                                      return (
+                                        <span
+                                          title={existingProp.responseComment || `Proposed via ${existingProp.channel || "Manual"}`}
+                                          style={{
+                                            fontSize: "0.65rem",
+                                            fontWeight: 700,
+                                            background: stStyle.bg,
+                                            color: stStyle.color,
+                                            padding: "1px 6px",
+                                            borderRadius: 999
+                                          }}
+                                        >
+                                          {stStyle.txt}
+                                        </span>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </div>
@@ -9273,6 +10496,28 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
                             onClick={() => handleSendMatchesWhatsAppPdf([matchSelectedProfile])}
                           >
                             📄 Send PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ padding: "4px 9px", fontSize: "0.74rem", borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                            onClick={() => handleSendMatchesWhatsAppImage([matchSelectedProfile])}
+                            title="Send Biodata as Image on WhatsApp (visible directly in chat)"
+                          >
+                            🖼️ Send Image
+                          </button>
+                          <button
+                            type="button"
+                            className="mat-btn mat-btn-outline mat-btn-sm"
+                            style={{ padding: "4px 9px", fontSize: "0.74rem", borderColor: "#7C3AED", color: "#5B21B6", background: "#F5F3FF", fontWeight: 700 }}
+                            disabled={saving}
+                            onClick={async () => {
+                              await handleLogMatchProposals(matchBaseProfile, [matchSelectedProfile], "Shortlisted / Manual");
+                              flashMatchShareNotice(`📌 Logged ${matchSelectedProfile.fullName} as proposed to ${matchBaseProfile.fullName} in Dashboard Tracker!`);
+                            }}
+                            title="Log this match as Shortlisted / Informed in Proposal Tracker"
+                          >
+                            📌 Shortlist &amp; Log
                           </button>
                           <button
                             type="button"
@@ -11069,6 +12314,32 @@ export default function MatrimonyPage({ onBack, lang: propLang, onToggleLang }) 
               </button>
               <button className="mat-btn mat-btn-teal" onClick={() => exportSingleBiodataPdf(adminViewProfile, activeCustomFields, activeSupportTables, activeMasterTables)}>
                 📄 {t.downloadBiodata}
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-success"
+                onClick={() => shareSingleBiodataWhatsAppText(adminViewProfile, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Biodata on WhatsApp as English & Gujarati Text"
+              >
+                📤 Share WA Text
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-outline"
+                style={{ borderColor: "#0D9488", color: "#0F766E", fontWeight: 700 }}
+                onClick={() => shareSingleBiodataPdf(adminViewProfile, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Bilingual PDF via WhatsApp / Device Share"
+              >
+                📤 Share PDF
+              </button>
+              <button
+                type="button"
+                className="mat-btn mat-btn-outline"
+                style={{ borderColor: "#B45309", color: "#92400E", background: "#FFFBEB", fontWeight: 700 }}
+                onClick={() => shareSingleBiodataImage(adminViewProfile, activeCustomFields, activeSupportTables, activeMasterTables)}
+                title="Share Biodata as Image on WhatsApp (visible directly in chat)"
+              >
+                🖼️ Share Image
               </button>
             </div>
           </div>

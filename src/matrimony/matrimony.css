@@ -1502,19 +1502,19 @@
 }
 
 .mat-field-invalid {
-  border: 2px solid #DC2626 !important;
-  background: #FEF2F2;
-  border-radius: 10px;
-  padding: 8px 10px;
-  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  border: 3px solid #991B1B !important;
+  background: #FEF2F2 !important;
+  border-radius: 10px !important;
+  padding: 8px 10px !important;
+  box-shadow: 0 0 0 3px rgba(153, 27, 27, 0.24) !important;
   transition: all 0.2s ease;
 }
 
 .mat-field-invalid .mat-input,
 .mat-field-invalid .mat-select,
 .mat-field-invalid .mat-textarea {
-  border-color: #DC2626 !important;
-  background: #FFFFFF;
+  border: 2.5px solid #991B1B !important;
+  background: #FFFFFF !important;
 }
 
 .mat-field-err-msg {
