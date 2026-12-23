@@ -250,6 +250,16 @@ export default function CommunityShell({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  // Lock background page scroll while mobile drawer is open so touch swipes scroll the menu smoothly
+  useEffect(() => {
+    if (typeof document === 'undefined' || !mobileOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [mobileOpen])
+
   if (!hasPortals) {
     return <>{children}</>
   }

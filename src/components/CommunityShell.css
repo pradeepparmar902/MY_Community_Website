@@ -11,6 +11,8 @@
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   width: 248px;
   flex-shrink: 0;
   background: #102a36;
@@ -21,8 +23,7 @@
   box-shadow: 2px 0 18px rgba(15, 23, 42, 0.12);
   transition: width 0.22s ease, transform 0.24s ease;
   z-index: 450;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   box-sizing: border-box;
 }
 
@@ -35,9 +36,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 16px 14px;
+  padding: 14px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  min-height: 64px;
+  min-height: 60px;
+  flex-shrink: 0;
   box-sizing: border-box;
 }
 
@@ -110,11 +112,28 @@
 }
 
 .cs-nav-body {
-  flex: 1;
-  padding: 12px 10px;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 10px 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.cs-nav-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.cs-nav-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
 }
 
 .cs-nav-group {
@@ -210,8 +229,10 @@
 }
 
 .cs-sidebar-footer {
-  padding: 12px 10px 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+  background: #0c212b;
+  padding: 10px 10px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -417,10 +438,18 @@
     left: 0;
     top: 0;
     bottom: 0;
-    width: 272px !important;
-    max-width: 82vw;
+    height: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    width: 274px !important;
+    max-width: 84vw;
+    overflow: hidden;
     transform: translateX(-100%);
     z-index: 960;
+  }
+
+  .cs-nav-item {
+    padding: 9px 11px;
   }
 
   .cs-sidebar.is-mobile-open {
