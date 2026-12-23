@@ -115,7 +115,20 @@ export default function DynamicPageBuilder({
       fetchMainSiteConfig()
     ]).then(([pagesData, mainCfg]) => {
       if (!mounted) return;
-      setStore(pagesData);
+      const visObj =
+        mainCfg?.portalVisibility && typeof mainCfg.portalVisibility === "object"
+          ? mainCfg.portalVisibility
+          : {};
+      const syncedPages = (pagesData?.pages || []).map((pg) => {
+        const modKey = pg.isBuiltin
+          ? pg.id
+          : `p/${String(pg.slug || "").trim().toLowerCase()}`;
+        if (typeof visObj[modKey] === "boolean") {
+          return { ...pg, showInSidebar: visObj[modKey] };
+        }
+        return pg;
+      });
+      setStore({ ...pagesData, pages: syncedPages });
       setMainConfig(mainCfg);
       const list = pagesData?.pages || [];
       if (initialPageId && list.some((p) => p.id === initialPageId)) {
@@ -798,6 +811,33 @@ export default function DynamicPageBuilder({
                       </div>
                       {isFullBuilderAdmin && (
                         <div style={{ display: "flex", gap: 3 }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="dpb-mini-btn"
+                            style={{
+                              padding: "2px 6px",
+                              background: p.showInSidebar === false ? "#fee2e2" : "#ecfdf5",
+                              borderColor: p.showInSidebar === false ? "#fca5a5" : "#6ee7b7"
+                            }}
+                            onClick={() => {
+                              setIsDirty(true);
+                              setStore((prev) => ({
+                                ...prev,
+                                pages: (prev.pages || []).map((x) =>
+                                  x.id === p.id
+                                    ? { ...x, showInSidebar: x.showInSidebar === false }
+                                    : x
+                                )
+                              }));
+                            }}
+                            title={
+                              p.showInSidebar === false
+                                ? "Hidden from Left Side Panel — click to Unhide"
+                                : "Visible in Left Side Panel — click to Hide (Under Dev)"
+                            }
+                          >
+                            {p.showInSidebar === false ? "🙈" : "👁️"}
+                          </button>
                           <button
                             type="button"
                             className="dpb-mini-btn"

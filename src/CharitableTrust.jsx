@@ -1,5 +1,10 @@
 import { QRCodeCanvas } from "qrcode.react";
 import { useState, useEffect, useRef, createContext, useContext, useMemo, useCallback } from "react";
+import {
+  cachePortalVisibility,
+  getEnabledPortalModules,
+  isCommunityPortalsHost
+} from "./config/portalModules";
 
 export const OFFICIAL_VIBHAGS = [
   "1 UMERKHADI",
@@ -9398,6 +9403,9 @@ function ContentEditor({ C, setC, setPage, auth, hasAccess, master }) {
   const save = async () => {
     const saved = JSON.parse(JSON.stringify(draft));
     setC(saved); // apply locally immediately
+    if (saved?.portalVisibility && typeof saved.portalVisibility === "object") {
+      cachePortalVisibility(saved.portalVisibility);
+    }
     if (!auth?.idToken) { showToast("warn","Changes applied locally. Login to save to database."); return; }
     showToast("saving","Saving changes...");
     try {
@@ -9877,6 +9885,166 @@ function ContentEditor({ C, setC, setPage, auth, hasAccess, master }) {
             )}
           </div>
         ))}
+
+      {/* ── COMMUNITY HUB LEFT SIDE PANEL PAGES (HIDE / UNHIDE) ───── */}
+        {isCommunityPortalsHost() && (() => {
+          if (typeof window !== "undefined" && Array.isArray(draft?.dynamicPagesIndex)) {
+            window.__MMP_DYNAMIC_PAGES_INDEX__ = draft.dynamicPagesIndex;
+          }
+          const leftPanelPages = getEnabledPortalModules({ includeHidden: true }).filter(
+            (m) => m.group === "portals" && m.id !== "letter-editor" && m.id !== "page-builder"
+          );
+          const toggleLeftPortalPage = (modId, nextVisible) => {
+            setDraft((prev) => {
+              const next = JSON.parse(JSON.stringify(prev || {}));
+              if (!next.portalVisibility || typeof next.portalVisibility !== "object") {
+                next.portalVisibility = {};
+              }
+              next.portalVisibility[modId] = Boolean(nextVisible);
+              if (Array.isArray(next.dynamicPagesIndex)) {
+                next.dynamicPagesIndex = next.dynamicPagesIndex.map((entry) => {
+                  if (!entry) return entry;
+                  const entryId = entry.isBuiltin
+                    ? entry.id
+                    : `p/${String(entry.slug || "").trim().toLowerCase()}`;
+                  return entryId === modId ? { ...entry, showInSidebar: Boolean(nextVisible) } : entry;
+                });
+              }
+              return next;
+            });
+          };
+
+          return (
+            <div style={{marginTop:22,border:"2px solid #0F766E",borderRadius:14,padding:"18px",background:"#F0FDFA"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:6}}>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{fontSize:"1.25rem"}}>🏛️</span>
+                  <div style={{fontFamily:"'Playfair Display',serif",fontWeight:700,color:"var(--dt)",fontSize:"1rem"}}>
+                    Community Hub — Left Side Panel Pages (Hide / Unhide)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={save}
+                  disabled={toast==="saving"}
+                  style={{padding:"7px 15px",borderRadius:8,border:"none",background:"#0F766E",color:"white",fontWeight:700,fontSize:".78rem",cursor:"pointer"}}
+                >
+                  {toast==="saving" ? "Saving..." : "💾 Save Left Panel Visibility"}
+                </button>
+              </div>
+              <div style={{fontSize:".78rem",color:"#115E59",marginBottom:14,lineHeight:1.45}}>
+                Hide any Community Portal page while it is under development. Hidden pages disappear from the Left Side Panel for public visitors, while Super Admin can still access them under <strong>🙈 Hidden / Under Dev</strong>.
+              </div>
+
+              <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                {leftPanelPages.map((mod) => {
+                  const explicit = draft?.portalVisibility?.[mod.id];
+                  const isVis =
+                    typeof explicit === "boolean"
+                      ? explicit
+                      : explicit && typeof explicit === "object" && typeof explicit.visible === "boolean"
+                        ? explicit.visible
+                        : !mod.hiddenInMenu;
+                  return (
+                    <div
+                      key={mod.id}
+                      style={{
+                        display:"flex",
+                        alignItems:"center",
+                        gap:10,
+                        flexWrap:"wrap",
+                        padding:"10px 14px",
+                        borderRadius:10,
+                        border:`1.5px solid ${isVis ? "#99F6E4" : "#FECACA"}`,
+                        background:isVis ? "#FFFFFF" : "#FFF5F5"
+                      }}
+                    >
+                      {/* Toggle Switch */}
+                      <div
+                        onClick={() => toggleLeftPortalPage(mod.id, !isVis)}
+                        style={{
+                          width:44,
+                          height:24,
+                          borderRadius:12,
+                          background:isVis ? "#0F766E" : "#CBD5E1",
+                          position:"relative",
+                          cursor:"pointer",
+                          transition:"background .25s",
+                          flexShrink:0
+                        }}
+                        title={isVis ? "Click to Hide from public menu" : "Click to Unhide (Show to public)"}
+                      >
+                        <div
+                          style={{
+                            position:"absolute",
+                            top:3,
+                            left:isVis ? 22 : 3,
+                            width:18,
+                            height:18,
+                            borderRadius:"50%",
+                            background:"white",
+                            transition:"left .25s",
+                            boxShadow:"0 1px 4px rgba(0,0,0,.2)"
+                          }}
+                        />
+                      </div>
+
+                      {/* Status Pill */}
+                      <span
+                        style={{
+                          fontSize:".7rem",
+                          fontWeight:700,
+                          padding:"2px 9px",
+                          borderRadius:999,
+                          background:isVis ? "#DCFCE7" : "#FEE2E2",
+                          color:isVis ? "#166534" : "#991B1B",
+                          flexShrink:0
+                        }}
+                      >
+                        {isVis ? "👁️ Visible" : "🙈 Hidden (Under Dev)"}
+                      </span>
+
+                      <span style={{fontSize:"1.08rem"}}>{mod.icon}</span>
+                      <div style={{flex:1,minWidth:140}}>
+                        <div style={{fontWeight:700,color:"var(--dt)",fontSize:".86rem"}}>
+                          {mod.labelEn}{" "}
+                          {mod.labelGu && (
+                            <span style={{fontWeight:500,color:"var(--mu)",fontSize:".78rem"}}>
+                              ({mod.labelGu})
+                            </span>
+                          )}
+                        </div>
+                        <div style={{fontSize:".7rem",color:"var(--mu)"}}>
+                          Route: <code>{mod.hash || "#/"}</code>
+                        </div>
+                      </div>
+
+                      {!isVis && (
+                        <button
+                          type="button"
+                          onClick={() => toggleLeftPortalPage(mod.id, true)}
+                          style={{padding:"5px 11px",borderRadius:7,border:"1px solid #99F6E4",background:"#CCFBF1",color:"#0F766E",fontWeight:700,fontSize:".74rem",cursor:"pointer"}}
+                        >
+                          Unhide
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (mod.hash) window.location.hash = mod.hash;
+                        }}
+                        style={{padding:"5px 11px",borderRadius:7,border:"1px solid #CBD5E1",background:"#F8FAFC",color:"var(--dt)",fontWeight:600,fontSize:".74rem",cursor:"pointer"}}
+                      >
+                        Open Page ↗
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* ── HEADER ACTION BUTTON MANAGER ─────────────────────────── */}
         <div style={{marginTop:20,border:"2px solid var(--sf)",borderRadius:14,padding:"18px",background:"#FFF4EC"}}>

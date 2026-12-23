@@ -189,6 +189,41 @@ export const readCachedDynamicPagesIndex = () => {
   return []
 }
 
+export const readCachedPortalVisibility = () => {
+  if (typeof window === 'undefined') return {}
+  if (
+    window.__MMP_PORTAL_VISIBILITY__ &&
+    typeof window.__MMP_PORTAL_VISIBILITY__ === 'object'
+  ) {
+    return window.__MMP_PORTAL_VISIBILITY__
+  }
+  try {
+    const raw = window.localStorage?.getItem('trust_portal_visibility_v1')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') return parsed
+    }
+  } catch {
+    // ignore
+  }
+  return {}
+}
+
+export const cachePortalVisibility = (visMap) => {
+  const safe = visMap && typeof visMap === 'object' ? visMap : {}
+  if (typeof window !== 'undefined') {
+    window.__MMP_PORTAL_VISIBILITY__ = safe
+  }
+  try {
+    window.localStorage?.setItem('trust_portal_visibility_v1', JSON.stringify(safe))
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('dynamic-pages-updated'))
+  }
+}
+
 export const isCommunityPortalsHost = () => {
   if (typeof window === 'undefined') return true
   const host = (window.location.hostname || '').toLowerCase()
@@ -213,38 +248,54 @@ export const isPortalModuleEnabled = (mod) => {
   return isCommunityPortalsHost()
 }
 
-export const getEnabledPortalModules = () => {
+export const getEnabledPortalModules = ({ includeHidden = false } = {}) => {
   const base = PORTAL_MODULES.filter((mod) => isPortalModuleEnabled(mod))
   if (!isCommunityPortalsHost()) return base
 
   const dynIndex = readCachedDynamicPagesIndex()
-  if (!Array.isArray(dynIndex) || dynIndex.length === 0) return base
+  const visMap = readCachedPortalVisibility()
 
   const builtinOverrides = new Map()
   const customPages = []
 
-  for (const entry of dynIndex) {
-    if (!entry || !entry.id) continue
-    if (entry.isBuiltin) {
-      builtinOverrides.set(entry.id, entry)
-    } else if (entry.slug) {
-      customPages.push(entry)
+  if (Array.isArray(dynIndex)) {
+    for (const entry of dynIndex) {
+      if (!entry || !entry.id) continue
+      if (entry.isBuiltin) {
+        builtinOverrides.set(entry.id, entry)
+      } else if (entry.slug) {
+        customPages.push(entry)
+      }
     }
   }
 
   customPages.sort((a, b) => (a.order || 999) - (b.order || 999))
+
+  const isPortalHidden = (modId, fallbackShowInSidebar = true) => {
+    if (modId === 'home' || modId === 'letter-editor' || modId === 'page-builder') {
+      return false
+    }
+    const entry = visMap?.[modId]
+    if (typeof entry === 'boolean') return !entry
+    if (entry && typeof entry === 'object' && typeof entry.visible === 'boolean') {
+      return !entry.visible
+    }
+    return fallbackShowInSidebar === false
+  }
 
   const publicAndMain = []
   const adminTools = []
 
   for (const mod of base) {
     if (mod.id === 'letter-editor' || mod.id === 'page-builder') {
-      adminTools.push(mod)
+      adminTools.push({ ...mod, hiddenInMenu: false })
       continue
     }
     const ov = builtinOverrides.get(mod.id)
+    const hiddenInMenu = isPortalHidden(mod.id, ov ? ov.showInSidebar !== false : true)
+    if (hiddenInMenu && !includeHidden) continue
+
     if (ov) {
-      if (ov.showInSidebar === false) continue
       const isDraftOrAdmin = Boolean(ov.adminOnly || ov.status === 'draft')
       publicAndMain.push({
         ...mod,
@@ -257,20 +308,24 @@ export const getEnabledPortalModules = () => {
         badgeGu: ov.status === 'draft' ? 'ડ્રાફ્ટ' : (ov.badgeGu ?? mod.badgeGu),
         adminOnly: isDraftOrAdmin,
         adminKind: isDraftOrAdmin ? 'dynamic-page' : undefined,
-        permissionId: ov.permissionId || mod.id.replace(/-/g, '_')
+        permissionId: ov.permissionId || mod.id.replace(/-/g, '_'),
+        hiddenInMenu
       })
     } else {
-      publicAndMain.push(mod)
+      publicAndMain.push({ ...mod, hiddenInMenu })
     }
   }
 
   for (const p of customPages) {
-    if (p.showInSidebar === false) continue
     const cleanSlug = String(p.slug).trim().toLowerCase()
     if (!cleanSlug) continue
+    const modId = `p/${cleanSlug}`
+    const hiddenInMenu = isPortalHidden(modId, p.showInSidebar !== false)
+    if (hiddenInMenu && !includeHidden) continue
+
     const isDraftOrAdmin = Boolean(p.adminOnly || p.status === 'draft')
     publicAndMain.push({
-      id: `p/${cleanSlug}`,
+      id: modId,
       pageId: p.id,
       group: 'portals',
       hash: `#/p/${cleanSlug}`,
@@ -285,7 +340,8 @@ export const getEnabledPortalModules = () => {
       badgeGu: p.status === 'draft' ? 'ડ્રાફ્ટ' : (p.badgeGu ?? 'નવું'),
       adminOnly: isDraftOrAdmin,
       adminKind: isDraftOrAdmin ? 'dynamic-page' : undefined,
-      permissionId: p.permissionId || `dynpage_${cleanSlug.replace(/-/g, '_')}`
+      permissionId: p.permissionId || `dynpage_${cleanSlug.replace(/-/g, '_')}`,
+      hiddenInMenu
     })
   }
 
@@ -311,9 +367,9 @@ export const resolveActivePortalId = () => {
     }
   }
 
-  // Check all static portal modules (even if hidden from sidebar) + enabled dynamic modules
+  // Check all static & dynamic portal modules (even if hidden from public sidebar so admins can preview/develop them)
   const candidates = isCommunityPortalsHost()
-    ? [...PORTAL_MODULES.filter((m) => isPortalModuleEnabled(m)), ...getEnabledPortalModules()]
+    ? [...PORTAL_MODULES.filter((m) => isPortalModuleEnabled(m)), ...getEnabledPortalModules({ includeHidden: true })]
     : PORTAL_MODULES.filter((m) => isPortalModuleEnabled(m))
 
   for (const mod of candidates) {
@@ -334,7 +390,7 @@ export const resolveActivePortalId = () => {
 
 export const navigateToPortal = (portalId) => {
   if (typeof window === 'undefined') return
-  const allMods = getEnabledPortalModules()
+  const allMods = getEnabledPortalModules({ includeHidden: true })
   const target =
     allMods.find((m) => m.id === portalId) ||
     PORTAL_MODULES.find((m) => m.id === portalId) ||

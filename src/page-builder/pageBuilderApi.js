@@ -614,12 +614,33 @@ export async function saveDynamicPagesStore(nextStore, idToken = "") {
     throw new Error("Failed to save dynamic pages to storage.");
   }
 
-  // Also mirror lightweight menu index into `/api.php/content/main` so every visitor's Left Side Panel sees custom pages immediately
+  // Also mirror lightweight menu index & portalVisibility into `/api.php/content/main` so every visitor's Left Side Panel sees updates immediately
   try {
     const latestMain = await fetchMainSiteConfig();
+    const prevVis =
+      latestMain?.portalVisibility && typeof latestMain.portalVisibility === "object"
+        ? { ...latestMain.portalVisibility }
+        : {};
+    for (const entry of indexList) {
+      if (!entry) continue;
+      const modId = entry.isBuiltin
+        ? entry.id
+        : `p/${String(entry.slug || "").trim().toLowerCase()}`;
+      prevVis[modId] = entry.showInSidebar !== false;
+    }
+    if (typeof window !== "undefined") {
+      window.__MMP_PORTAL_VISIBILITY__ = prevVis;
+      try {
+        localStorage.setItem("trust_portal_visibility_v1", JSON.stringify(prevVis));
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new Event("dynamic-pages-updated"));
+    }
     const updatedMain = {
       ...latestMain,
-      dynamicPagesIndex: indexList
+      dynamicPagesIndex: indexList,
+      portalVisibility: prevVis
     };
     await fetch(
       `${API_BASE()}/content/main?updateMask.fieldPaths=data&updateMask.fieldPaths=savedAt`,

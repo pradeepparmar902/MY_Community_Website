@@ -146,6 +146,20 @@ export async function fetchMainSiteConfig() {
           // ignore
         }
       }
+      // Hydrate Left Side Panel Hide/Unhide map (`portalVisibility`) for all visitors
+      if (cfg.portalVisibility && typeof cfg.portalVisibility === "object" && typeof window !== "undefined") {
+        window.__MMP_PORTAL_VISIBILITY__ = cfg.portalVisibility;
+        try {
+          const nextVisJson = JSON.stringify(cfg.portalVisibility);
+          const prevVisJson = localStorage.getItem("trust_portal_visibility_v1");
+          if (nextVisJson !== prevVisJson) {
+            localStorage.setItem("trust_portal_visibility_v1", nextVisJson);
+            window.dispatchEvent(new Event("dynamic-pages-updated"));
+          }
+        } catch {
+          // ignore
+        }
+      }
       return cfg;
     }
   } catch {
@@ -377,4 +391,81 @@ export async function syncUserPermissionInAccessControl({
   }
 
   return updatedMain;
+}
+
+// Save Hide / Unhide state for any Community Hub Left Side Panel page into `/api.php/content/main`
+export async function savePortalVisibilityToggle(portalId, isVisible, idToken) {
+  if (!portalId) throw new Error("Missing portalId");
+  if (!idToken) throw new Error("Admin login required");
+
+  const latest = await fetchMainSiteConfig();
+  const prevVis =
+    latest?.portalVisibility && typeof latest.portalVisibility === "object"
+      ? latest.portalVisibility
+      : {};
+
+  const nextVis = {
+    ...prevVis,
+    [portalId]: Boolean(isVisible)
+  };
+
+  // Also keep `dynamicPagesIndex` showInSidebar aligned if this is a dynamic/built-in builder page
+  let nextDynIndex = latest?.dynamicPagesIndex;
+  if (Array.isArray(nextDynIndex)) {
+    nextDynIndex = nextDynIndex.map((entry) => {
+      if (!entry) return entry;
+      const entryModId = entry.isBuiltin
+        ? entry.id
+        : `p/${String(entry.slug || "").trim().toLowerCase()}`;
+      if (entryModId === portalId) {
+        return { ...entry, showInSidebar: Boolean(isVisible) };
+      }
+      return entry;
+    });
+  }
+
+  const updatedMain = {
+    ...latest,
+    portalVisibility: nextVis,
+    ...(Array.isArray(nextDynIndex) ? { dynamicPagesIndex: nextDynIndex } : {})
+  };
+
+  if (typeof window !== "undefined") {
+    window.__MMP_PORTAL_VISIBILITY__ = nextVis;
+    if (Array.isArray(nextDynIndex)) {
+      window.__MMP_DYNAMIC_PAGES_INDEX__ = nextDynIndex;
+    }
+    try {
+      localStorage.setItem("trust_portal_visibility_v1", JSON.stringify(nextVis));
+      if (Array.isArray(nextDynIndex)) {
+        localStorage.setItem("trust_dynamic_pages_index_v1", JSON.stringify(nextDynIndex));
+      }
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event("dynamic-pages-updated"));
+  }
+
+  const res = await fetch(
+    `${API_BASE()}/content/main?updateMask.fieldPaths=data&updateMask.fieldPaths=savedAt`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        fields: {
+          data: { stringValue: JSON.stringify(updatedMain) },
+          savedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Failed to save menu visibility (HTTP ${res.status})`);
+  }
+
+  return nextVis;
 }

@@ -9,7 +9,7 @@ import {
   signOutLetterEditorAdmin
 } from '../letter-editor/letterEditorApi'
 import { getStoredAccessRoles, isMasterAdminEmail } from '../matrimony/matrimonyApi'
-import { fetchMainSiteConfig } from './portalLinksApi'
+import { fetchMainSiteConfig, savePortalVisibilityToggle } from './portalLinksApi'
 import { loadDynamicPagesStore } from '../page-builder/pageBuilderApi'
 import './CommunityShell.css'
 
@@ -71,6 +71,9 @@ export default function CommunityShell({
   const [loginPass, setLoginPass] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
   const [loginErr, setLoginErr] = useState('')
+  const [manageVisMode, setManageVisMode] = useState(false)
+  const [showHiddenDev, setShowHiddenDev] = useState(false)
+  const [togglingVisId, setTogglingVisId] = useState('')
 
   useEffect(() => {
     let mounted = true
@@ -200,12 +203,12 @@ export default function CommunityShell({
     }
   }
 
-  const modules = getEnabledPortalModules()
   const { isMaster: isMasterUser, perms: activeUserPerms } = getUserPermsForAuth(
     portalAuth,
     cloudRoles
   )
-  const portalModules = modules.filter((m) => {
+  const modules = getEnabledPortalModules({ includeHidden: isMasterUser })
+  const allPermittedPortals = modules.filter((m) => {
     if (m.group !== 'portals') return false
     if (!m.adminOnly) return true
     if (m.adminKind === 'page-builder') return canViewPageBuilder
@@ -219,10 +222,28 @@ export default function CommunityShell({
     }
     return canViewAdminPortals
   })
+  const portalModules = allPermittedPortals.filter((m) => !m.hiddenInMenu)
+  const hiddenPortalModules = isMasterUser
+    ? allPermittedPortals.filter((m) => m.hiddenInMenu)
+    : []
   const mainModules = modules.filter((m) => m.group === 'main')
 
   // If no extra community portals are enabled on this host, render content directly without a sidebar
-  const hasPortals = portalModules.length > 0
+  const hasPortals = allPermittedPortals.length > 0
+
+  const handleTogglePortalVis = async (e, mod) => {
+    e.stopPropagation()
+    if (!portalAuth?.idToken || !mod?.id) return
+    setTogglingVisId(mod.id)
+    try {
+      await savePortalVisibilityToggle(mod.id, Boolean(mod.hiddenInMenu), portalAuth.idToken)
+      setDynPagesTick((n) => n + 1)
+    } catch (err) {
+      window.alert(err?.message || 'Failed to update page visibility.')
+    } finally {
+      setTogglingVisId('')
+    }
+  }
 
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === 'undefined') return false
@@ -362,31 +383,114 @@ export default function CommunityShell({
           </div>
 
           <div className="cs-nav-group">
-            <div className="cs-group-label">
-              {isCompact ? '•••' : lang === 'en' ? 'Community Portals' : 'સમુદાય વિભાગો'}
+            <div className="cs-group-label cs-group-label-row">
+              <span>
+                {isCompact ? '•••' : lang === 'en' ? 'Community Portals' : 'સમુદાય વિભાગો'}
+              </span>
+              {!isCompact && isMasterUser && (
+                <button
+                  type="button"
+                  className={`cs-vis-mode-btn${manageVisMode ? ' is-active' : ''}`}
+                  onClick={() => setManageVisMode((v) => !v)}
+                  title="Hide or unhide pages under development from public visitors"
+                >
+                  {manageVisMode ? '✓ Done' : '👁️ Hide/Show'}
+                </button>
+              )}
             </div>
-            {portalModules.map((mod) => {
+
+            {(manageVisMode && isMasterUser ? allPermittedPortals : portalModules).map((mod) => {
               const label = lang === 'en' ? mod.labelEn : mod.labelGu
               const badge = lang === 'en' ? mod.badgeEn : mod.badgeGu
               const active = activePortalId === mod.id
+              const canToggleThis =
+                manageVisMode &&
+                isMasterUser &&
+                mod.id !== 'letter-editor' &&
+                mod.id !== 'page-builder'
               return (
-                <button
-                  key={mod.id}
-                  type="button"
-                  className={`cs-nav-item${active ? ' is-active' : ''}`}
-                  onClick={() => handleSelect(mod.id)}
-                  title={label}
-                >
-                  <span className="cs-nav-icon">{mod.icon}</span>
-                  {!isCompact && (
-                    <span className="cs-nav-label-wrap">
-                      <span className="cs-nav-label">{label}</span>
-                      {badge && <span className="cs-nav-badge">{badge}</span>}
-                    </span>
+                <div key={mod.id} className="cs-nav-row-wrap">
+                  <button
+                    type="button"
+                    className={`cs-nav-item${active ? ' is-active' : ''}${mod.hiddenInMenu ? ' is-hidden-item' : ''}`}
+                    onClick={() => handleSelect(mod.id)}
+                    title={label}
+                  >
+                    <span className="cs-nav-icon">{mod.icon}</span>
+                    {!isCompact && (
+                      <span className="cs-nav-label-wrap">
+                        <span className="cs-nav-label">{label}</span>
+                        {mod.hiddenInMenu ? (
+                          <span className="cs-nav-badge is-hidden-badge">Hidden</span>
+                        ) : (
+                          badge && <span className="cs-nav-badge">{badge}</span>
+                        )}
+                      </span>
+                    )}
+                  </button>
+                  {!isCompact && canToggleThis && (
+                    <button
+                      type="button"
+                      className={`cs-eye-toggle${mod.hiddenInMenu ? ' is-hidden' : ''}`}
+                      disabled={togglingVisId === mod.id}
+                      onClick={(e) => handleTogglePortalVis(e, mod)}
+                      title={
+                        mod.hiddenInMenu
+                          ? 'Hidden from public — click to Unhide'
+                          : 'Visible to public — click to Hide (Under Development)'
+                      }
+                    >
+                      {togglingVisId === mod.id ? '⏳' : mod.hiddenInMenu ? '🙈' : '👁️'}
+                    </button>
                   )}
-                </button>
+                </div>
               )
             })}
+
+            {/* Super Admin quick access to hidden under-development pages */}
+            {isMasterUser && !manageVisMode && hiddenPortalModules.length > 0 && (
+              <div className="cs-hidden-dev-box">
+                <button
+                  type="button"
+                  className="cs-hidden-dev-toggle"
+                  onClick={() => setShowHiddenDev((v) => !v)}
+                  title="Pages hidden from public visitors (under development)"
+                >
+                  <span>🙈</span>
+                  {!isCompact && (
+                    <>
+                      <span style={{ flex: 1, textAlign: 'left' }}>
+                        Hidden / Under Dev ({hiddenPortalModules.length})
+                      </span>
+                      <span>{showHiddenDev ? '▲' : '▼'}</span>
+                    </>
+                  )}
+                </button>
+                {showHiddenDev &&
+                  hiddenPortalModules.map((mod) => {
+                    const label = lang === 'en' ? mod.labelEn : mod.labelGu
+                    const active = activePortalId === mod.id
+                    return (
+                      <div key={mod.id} className="cs-nav-row-wrap">
+                        <button
+                          type="button"
+                          className={`cs-nav-item is-hidden-item${active ? ' is-active' : ''}`}
+                          onClick={() => handleSelect(mod.id)}
+                          title={`${label} (Hidden from public)`}
+                        >
+                          <span className="cs-nav-icon">{mod.icon}</span>
+                          {!isCompact && (
+                            <span className="cs-nav-label-wrap">
+                              <span className="cs-nav-label">{label}</span>
+                              <span className="cs-nav-badge is-hidden-badge">Hidden</span>
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
           </div>
         </nav>
 
