@@ -82,7 +82,7 @@ function App() {
     }
     switch (activePortalId) {
       case 'matrimony':
-        return <MatrimonyPage onBack={handleBackToMain} />
+        return <MatrimonyPage lang={lang} onToggleLang={handleToggleLang} onBack={handleBackToMain} />
       case 'newspaper':
         return <NewspaperPage lang={lang} onBack={handleBackToMain} />
       case 'bandharan':

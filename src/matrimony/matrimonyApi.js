@@ -1463,78 +1463,348 @@ export const exportDirectoryPdf = (profiles, { includePrivate = false, title = "
   doc.save(fileName);
 };
 
-export const exportSingleBiodataPdf = (p, customFields = [], supportTables = [], masterTables = {}) => {
-  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+const GU_EXPORT_STATIC_MAP = {
+  Male: "યુવક (પુરુષ)",
+  Female: "યુવતી (સ્ત્રી)",
+  "Never Married": "અપરિણીત",
+  Divorced: "છૂટાછેડા લીધેલ",
+  Widowed: "વિધુર / વિધવા",
+  "Awaiting Divorce": "છૂટાછેડા પ્રક્રિયામાં",
+  Vegetarian: "શાકાહારી",
+  Jain: "જૈન",
+  Eggetarian: "ઈંડાહારી",
+  "Non-Vegetarian": "માંસાહારી",
+  Parent: "માતા-પિતા",
+  Self: "પોતે",
+  Sibling: "ભાઈ / બહેન",
+  Relative: "સંબંધી"
+};
+
+const lookupMasterGu = (masterTables, masterKey, rawVal) => {
+  const clean = String(rawVal || "").trim();
+  if (!clean) return "";
+  const map = masterTables?.__gujarati?.[masterKey];
+  if (map) {
+    if (map[clean]) return map[clean];
+    if (map[clean.toUpperCase()]) return map[clean.toUpperCase()];
+  }
+  return GU_EXPORT_STATIC_MAP[clean] || "";
+};
+
+const combineEnGu = (enVal, guVal) => {
+  const e = String(enVal || "").trim();
+  const g = String(guVal || "").trim();
+  if (e && g && e.toLowerCase() !== g.toLowerCase()) return `${e}  |  ${g}`;
+  return e || g || "-";
+};
+
+const buildBilingualProfileRows = (p, customFields = [], supportTables = [], masterTables = {}) => {
   const age = calculateAge(p.dob) ?? "-";
   const expanded = expandCustomFieldDescriptors(customFields, supportTables, masterTables);
+  const guF = p.guFields || {};
 
-  // Header Banner
-  doc.setFillColor(13, 75, 94);
-  doc.rect(0, 0, 595, 76, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(18);
-  doc.text("COMMUNITY MATRIMONY BIODATA", 40, 36);
-  doc.setFontSize(10);
-  doc.text(`Profile ID: ${p.profileId || ""}   |   Status: ${(p.status || "pending").toUpperCase()}`, 40, 56);
-
-  // Optional Photo (Admin PDF)
-  if (p.photo && p.photo.startsWith("data:image")) {
-    try {
-      doc.addImage(p.photo, "JPEG", 445, 94, 110, 125);
-      doc.setDrawColor(217, 119, 6);
-      doc.rect(445, 94, 110, 125);
-    } catch {}
-  }
+  const surnameGu = lookupMasterGu(masterTables, "surnames", p.surname);
+  const genderGu = GU_EXPORT_STATIC_MAP[p.gender] || "";
+  const heightGu = lookupMasterGu(masterTables, "heights", p.height);
+  const maritalGu = lookupMasterGu(masterTables, "maritalStatuses", p.maritalStatus);
+  const dietGu = lookupMasterGu(masterTables, "diets", p.diet);
+  const cityGu = lookupMasterGu(masterTables, "cities", p.city);
+  const villageGu = lookupMasterGu(masterTables, "nativeVillages", p.nativeVillage);
+  const mosalSurGu = lookupMasterGu(masterTables, "surnames", p.mosalSurname);
+  const mosalVilGu = lookupMasterGu(masterTables, "nativeVillages", p.mosalVillage);
+  const mosalEn = p.mosal || [p.mosalSurname, p.mosalVillage ? `(${p.mosalVillage})` : ""].filter(Boolean).join(" ");
+  const mosalGu =
+    guF.mosal ||
+    [mosalSurGu || p.mosalSurname, mosalVilGu ? `(${mosalVilGu})` : ""].filter(Boolean).join(" ");
+  const gotraGu = lookupMasterGu(masterTables, "gotras", p.gotra);
+  const eduGu = lookupMasterGu(masterTables, "educations", p.education);
+  const occGu = lookupMasterGu(masterTables, "occupations", p.occupation);
+  const incGu = lookupMasterGu(masterTables, "incomes", p.income);
+  const managedGu = lookupMasterGu(masterTables, "managedBys", p.managedBy);
 
   const rows = [
-    ["Full Name", p.fullName || "-"],
-    ["Surname", p.surname || "-"],
-    ["Gender", p.gender || "-"],
-    ["Date of Birth / Age", `${p.dob || "-"} (${age} Yrs)`],
-    ["Height", p.height || "-"],
-    ["Marital Status", p.maritalStatus || "-"],
-    ["Diet", p.diet || "-"],
-    ["Native Village (Vatan)", p.nativeVillage || "-"],
-    ["Mosal Surname & Village", p.mosal || "-"],
-    ["Gotra / Kuldevi", p.gotra || "-"],
-    ["Current City", `${p.city || "-"}${p.isNri ? " (NRI)" : ""}`],
-    ["Education", p.education || "-"],
-    ["Occupation", p.occupation || "-"],
-    ["Company / Business", p.company || "-"],
-    ["Annual Income", p.income || "-"],
-    ["Father's Name & Occupation", p.fatherName || "-"],
-    ["Mother's Name", p.motherName || "-"],
-    ["Siblings", p.siblings || "-"],
-    ["Managed By", p.managedBy || "-"],
-    ["Mobile / WhatsApp", p.mobile || "-"],
-    ["Email", p.email || "-"],
+    ["Full Name / પૂરું નામ", combineEnGu(p.fullName, guF.fullName)],
+    ["Surname / અટક", combineEnGu(p.surname, surnameGu)],
+    ["Gender / લિંગ", combineEnGu(p.gender, genderGu)],
+    ["DOB & Age / જન્મ તારીખ અને ઉંમર", `${p.dob || "-"} (${age} Yrs / ${age} વર્ષ)`],
+    ["Height / ઊંચાઈ", combineEnGu(p.height, heightGu)],
+    ["Marital Status / વૈવાહિક સ્થિતિ", combineEnGu(p.maritalStatus, maritalGu)],
+    ["Diet / આહાર", combineEnGu(p.diet, dietGu)],
+    [
+      "Current City / હાલનું શહેર",
+      combineEnGu(`${p.city || "-"}${p.isNri ? " (NRI)" : ""}`, cityGu ? `${cityGu}${p.isNri ? " (NRI)" : ""}` : "")
+    ],
+    ...(p.currentAddress || guF.currentAddress
+      ? [["Residential Address / હાલનું સરનામું", combineEnGu(p.currentAddress, guF.currentAddress)]]
+      : []),
+    ["Native Village / મૂળ વતન", combineEnGu(p.nativeVillage, villageGu)],
+    ["Mosal / મોસાળ", combineEnGu(mosalEn, mosalGu)],
+    ["Gotra & Kuldevi / ગોત્ર અને કુળદેવી", combineEnGu(p.gotra, gotraGu)],
+    ["Education / શિક્ષણ", combineEnGu(p.education, eduGu)],
+    ["Occupation / વ્યવસાય", combineEnGu(p.occupation, occGu)],
+    ["Company & Business / કંપની અને ધંધો", combineEnGu(p.company, guF.company)],
+    ["Annual Income / વાર્ષિક આવક", combineEnGu(p.income, incGu)],
+    ["Father Details / પિતાની વિગત", combineEnGu(p.fatherName, guF.fatherName)],
+    ["Mother Details / માતાની વિગત", combineEnGu(p.motherName, guF.motherName)],
+    ["Siblings / ભાઈ-બહેન", combineEnGu(p.siblings, guF.siblings)],
+    ["Managed By / પ્રોફાઇલ સંભાળનાર", combineEnGu(p.managedBy, managedGu)],
+    ["Mobile & WhatsApp / મોબાઇલ", p.mobile || "-"],
+    ...(p.email ? [["Email / ઈમેલ", p.email]] : []),
     ...expanded.map((desc) => {
       const val = p.customFields?.[desc.key];
       const display = Array.isArray(val)
         ? val.join(", ") || "-"
         : typeof val === "boolean"
         ? val
-          ? "Yes"
-          : "No"
+          ? "Yes / હા"
+          : "No / ના"
         : desc.type === "file" && val
         ? "File Attached"
         : val || "-";
-      return [desc.labelEn || desc.key, String(display)];
+      const lbl =
+        desc.labelGu && desc.labelGu !== desc.labelEn
+          ? `${desc.labelEn || desc.key} / ${desc.labelGu}`
+          : desc.labelEn || desc.key;
+      return [lbl, String(display)];
     }),
-    ["Additional Notes", p.notes || "-"]
+    ...(p.notes || guF.notes ? [["Additional Notes / વધારાની નોંધ", combineEnGu(p.notes, guF.notes)]] : [])
   ];
 
-  autoTable(doc, {
-    startY: 94,
-    margin: { right: p.photo ? 170 : 40 },
-    body: rows,
-    theme: "grid",
-    styles: { fontSize: 9.5, cellPadding: 6 },
-    columnStyles: {
-      0: { fontStyle: "bold", fillColor: [255, 251, 244], textColor: [13, 75, 94], cellWidth: 155 }
-    }
+  return rows;
+};
+
+const loadImageSafeForCanvas = (src) =>
+  new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    const timer = setTimeout(() => resolve(null), 3500);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
   });
 
+const wrapCanvasText = (ctx, text, maxWidth) => {
+  const clean = String(text ?? "-").replace(/\r/g, "");
+  const paragraphs = clean.split("\n");
+  const lines = [];
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      lines.push("");
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let current = "";
+    for (const word of words) {
+      const test = current ? `${current} ${word}` : word;
+      if (ctx.measureText(test).width <= maxWidth) {
+        current = test;
+      } else {
+        if (current) lines.push(current);
+        // Break overly long single tokens
+        if (ctx.measureText(word).width > maxWidth) {
+          let chunk = "";
+          for (const ch of word) {
+            if (ctx.measureText(chunk + ch).width > maxWidth && chunk) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
+      }
+    }
+    if (current) lines.push(current);
+  }
+  return lines.length ? lines : ["-"];
+};
+
+const renderBilingualBiodataToPdfDoc = async (
+  doc,
+  p,
+  {
+    headerTitle = "COMMUNITY MATRIMONY BIODATA  |  સમાજ લગ્ન પરિચય બાયોડેટા",
+    subLine1 = "",
+    subLine2 = "",
+    customFields = [],
+    supportTables = [],
+    masterTables = {},
+    isFirstPage = true
+  } = {}
+) => {
+  const W = 1240;
+  const H = 1754;
+  const PAD = 60;
+  const FONT_FAMILY = "'Noto Sans Gujarati', 'Shruti', 'Nirmala UI', 'Segoe UI', Arial, sans-serif";
+  const rows = buildBilingualProfileRows(p, customFields, supportTables, masterTables);
+  const photoImg = p.photo ? await loadImageSafeForCanvas(p.photo) : null;
+
+  const createPageCanvas = (pageNum) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    // White page background
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, W, H);
+
+    // Top Header Banner
+    const headerH = pageNum === 1 ? 156 : 92;
+    ctx.fillStyle = "#0D4B5E";
+    ctx.fillRect(0, 0, W, headerH);
+    // Gold accent bar
+    ctx.fillStyle = "#D97706";
+    ctx.fillRect(0, headerH - 6, W, 6);
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `bold ${pageNum === 1 ? 30 : 24}px ${FONT_FAMILY}`;
+    ctx.textBaseline = "top";
+    ctx.fillText(headerTitle, PAD, pageNum === 1 ? 28 : 26);
+
+    if (pageNum === 1) {
+      ctx.fillStyle = "#E0F2FE";
+      ctx.font = `600 20px ${FONT_FAMILY}`;
+      if (subLine1) ctx.fillText(subLine1, PAD, 74);
+      ctx.fillStyle = "#FEF3C7";
+      ctx.font = `600 18px ${FONT_FAMILY}`;
+      if (subLine2) ctx.fillText(subLine2, PAD, 108);
+    }
+
+    // Footer
+    ctx.fillStyle = "#64748B";
+    ctx.font = `500 16px ${FONT_FAMILY}`;
+    ctx.fillText(
+      `Community Matrimony Portal  •  સમાજ લગ્ન પરિચય પોર્ટલ   |   ${p.profileId || ""}   (Page ${pageNum})`,
+      PAD,
+      H - 42
+    );
+
+    return { canvas, ctx, startY: headerH + 26 };
+  };
+
+  let pageNum = 1;
+  let { canvas, ctx, startY } = createPageCanvas(pageNum);
+  let y = startY;
+  const bottomLimit = H - 72;
+
+  // Draw Photo on Page 1 top-right if available
+  const photoW = 210;
+  const photoH = 245;
+  const photoX = W - PAD - photoW;
+  const photoY = startY;
+  let photoBottomY = 0;
+  if (photoImg) {
+    try {
+      ctx.save();
+      ctx.fillStyle = "#F8FAFC";
+      ctx.fillRect(photoX, photoY, photoW, photoH);
+      // Cover-fit image cleanly
+      const scale = Math.max(photoW / photoImg.width, photoH / photoImg.height);
+      const dw = photoImg.width * scale;
+      const dh = photoImg.height * scale;
+      ctx.beginPath();
+      ctx.rect(photoX, photoY, photoW, photoH);
+      ctx.clip();
+      ctx.drawImage(photoImg, photoX + (photoW - dw) / 2, photoY + (photoH - dh) / 2, dw, dh);
+      ctx.restore();
+      ctx.strokeStyle = "#D97706";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(photoX, photoY, photoW, photoH);
+      photoBottomY = photoY + photoH + 14;
+    } catch {}
+  }
+
+  const flushCanvasToPdf = (cvs, first) => {
+    if (!first) doc.addPage();
+    const imgData = cvs.toDataURL("image/jpeg", 0.92);
+    doc.addImage(imgData, "JPEG", 0, 0, 595.28, 841.89);
+  };
+
+  let addedFirst = false;
+
+  for (let i = 0; i < rows.length; i++) {
+    const [label, value] = rows[i];
+    const inPhotoZone = pageNum === 1 && photoBottomY > 0 && y < photoBottomY;
+    const tableW = inPhotoZone ? W - PAD * 2 - photoW - 22 : W - PAD * 2;
+    const labelW = Math.min(360, Math.round(tableW * 0.36));
+    const valW = tableW - labelW;
+
+    ctx.font = `bold 19px ${FONT_FAMILY}`;
+    const labelLines = wrapCanvasText(ctx, label, labelW - 24);
+    ctx.font = `500 19px ${FONT_FAMILY}`;
+    const valLines = wrapCanvasText(ctx, value, valW - 24);
+
+    const lineH = 26;
+    const maxLines = Math.max(labelLines.length, valLines.length);
+    const rowH = Math.max(46, maxLines * lineH + 18);
+
+    if (y + rowH > bottomLimit) {
+      flushCanvasToPdf(canvas, isFirstPage && !addedFirst);
+      addedFirst = true;
+      pageNum++;
+      ({ canvas, ctx, startY } = createPageCanvas(pageNum));
+      y = startY;
+    }
+
+    const rowInPhotoZone = pageNum === 1 && photoBottomY > 0 && y < photoBottomY;
+    const curTableW = rowInPhotoZone ? W - PAD * 2 - photoW - 22 : W - PAD * 2;
+    const curLabelW = Math.min(360, Math.round(curTableW * 0.36));
+
+    // Label cell background
+    ctx.fillStyle = "#FFFBF4";
+    ctx.fillRect(PAD, y, curLabelW, rowH);
+    // Value cell background
+    ctx.fillStyle = i % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
+    ctx.fillRect(PAD + curLabelW, y, curTableW - curLabelW, rowH);
+
+    // Borders
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(PAD, y, curLabelW, rowH);
+    ctx.strokeRect(PAD + curLabelW, y, curTableW - curLabelW, rowH);
+
+    // Label text
+    ctx.fillStyle = "#0D4B5E";
+    ctx.font = `bold 19px ${FONT_FAMILY}`;
+    labelLines.forEach((ln, idx) => {
+      ctx.fillText(ln, PAD + 12, y + 10 + idx * lineH);
+    });
+
+    // Value text
+    ctx.fillStyle = "#0F172A";
+    ctx.font = `500 19px ${FONT_FAMILY}`;
+    valLines.forEach((ln, idx) => {
+      ctx.fillText(ln, PAD + curLabelW + 12, y + 10 + idx * lineH);
+    });
+
+    y += rowH;
+  }
+
+  flushCanvasToPdf(canvas, isFirstPage && !addedFirst);
+};
+
+export const exportSingleBiodataPdf = async (p, customFields = [], supportTables = [], masterTables = {}) => {
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  await renderBilingualBiodataToPdfDoc(doc, p, {
+    headerTitle: "COMMUNITY MATRIMONY BIODATA  |  સમાજ લગ્ન પરિચય બાયોડેટા",
+    subLine1: `Profile ID: ${p.profileId || ""}   |   Status: ${(p.status || "pending").toUpperCase()}`,
+    subLine2: `${p.fullName || ""}${p.guFields?.fullName ? `  |  ${p.guFields.fullName}` : ""}`,
+    customFields,
+    supportTables,
+    masterTables,
+    isFirstPage: true
+  });
   doc.save(`${p.profileId || "Biodata"}_${(p.surname || "Profile").replace(/\s+/g, "_")}.pdf`);
 };
 
@@ -1555,62 +1825,29 @@ export const buildProposedMatchesWhatsAppText = (
 ) => {
   const list = Array.isArray(matchedProfiles) ? matchedProfiles.filter(Boolean) : [];
   if (list.length === 0) return "";
-  const expanded = expandCustomFieldDescriptors(customFields, supportTables, masterTables);
 
-  const recipientName = baseProfile?.fullName || baseProfile?.profileId || "Candidate";
+  const recipientName = combineEnGu(baseProfile?.fullName, baseProfile?.guFields?.fullName);
   const lines = [
-    `🙏 *Namaste ${recipientName}*,`,
-    `Here ${list.length === 1 ? "is a proposed matrimony match" : `are ${list.length} proposed matrimony matches`} selected for *${baseProfile?.fullName || "-"} (${baseProfile?.profileId || "-"})* from Community Matrimony Portal:`,
+    `🙏 *Namaste / નમસ્તે ${recipientName}*, `,
+    `Here ${list.length === 1 ? "is 1 proposed matrimony match" : `are ${list.length} proposed matrimony matches`} / પ્રસ્તાવિત લગ્ન પરિચય (${list.length}):`,
     ""
   ];
 
   list.forEach((p, idx) => {
-    const age = calculateAge(p.dob) ?? "-";
+    const rows = buildBilingualProfileRows(p, customFields, supportTables, masterTables);
+    const titleName = combineEnGu(p.fullName, p.guFields?.fullName);
     lines.push(`━━━━━━━━━━━━━━━━━━`);
-    lines.push(`*${idx + 1}. ${p.fullName || "-"} (${p.profileId || "-"})*`);
-    if (p.surname) lines.push(`• *Surname:* ${p.surname}`);
-    if (p.gender) lines.push(`• *Gender:* ${p.gender}`);
-    lines.push(`• *Age / DOB:* ${age} Yrs (${p.dob || "-"})`);
-    if (p.height) lines.push(`• *Height:* ${p.height}`);
-    if (p.maritalStatus) lines.push(`• *Marital Status:* ${p.maritalStatus}`);
-    if (p.education) lines.push(`• *Education:* ${p.education}`);
-    if (p.occupation) lines.push(`• *Occupation:* ${p.occupation}`);
-    if (p.company) lines.push(`• *Company / Business:* ${p.company}`);
-    if (p.income) lines.push(`• *Annual Income:* ${p.income}`);
-    if (p.nativeVillage) lines.push(`• *Native Village (Vatan):* ${p.nativeVillage}`);
-    if (p.mosal) lines.push(`• *Mosal:* ${p.mosal}`);
-    if (p.gotra) lines.push(`• *Gotra / Kuldevi:* ${p.gotra}`);
-    if (p.city) lines.push(`• *Current City:* ${p.city}${p.isNri ? " (NRI)" : ""}`);
-    if (p.diet) lines.push(`• *Diet:* ${p.diet}`);
-    if (p.fatherName) lines.push(`• *Father:* ${p.fatherName}`);
-    if (p.motherName) lines.push(`• *Mother:* ${p.motherName}`);
-    if (p.siblings) lines.push(`• *Siblings:* ${p.siblings}`);
-    if (p.managedBy) lines.push(`• *Profile Managed By:* ${p.managedBy}`);
-    if (p.mobile) lines.push(`• *Contact:* ${p.mobile}`);
-
-    expanded.forEach((desc) => {
-      const val = p.customFields?.[desc.key];
-      if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) return;
-      const display = Array.isArray(val)
-        ? val.join(", ")
-        : typeof val === "boolean"
-        ? val
-          ? "Yes"
-          : "No"
-        : desc.type === "file"
-        ? "File Attached"
-        : String(val);
-      if (display && display !== "-") {
-        lines.push(`• *${desc.labelEn || desc.key}:* ${display}`);
-      }
+    lines.push(`*${idx + 1}. ${titleName} (${p.profileId || "-"})*`);
+    rows.forEach(([lbl, val]) => {
+      if (!val || val === "-") return;
+      lines.push(`• *${lbl}:* ${val}`);
     });
-
-    if (p.notes) lines.push(`• *Notes:* ${p.notes}`);
     lines.push("");
   });
 
   lines.push(`Please review and let us know if you would like to proceed.`);
-  lines.push(`— *Community Matrimony Committee*`);
+  lines.push(`કૃપા કરીને વિગતો જોઈને આપનો અભિપ્રાય જણાવશો.`);
+  lines.push(`— *Community Matrimony Committee / સમાજ લગ્ન પરિચય સમિતિ*`);
   return lines.join("\n");
 };
 
@@ -1648,88 +1885,23 @@ export const shareOrSendProposedMatchesPdf = async (
   if (list.length === 0) return { ok: false, reason: "No matches selected." };
 
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-  const expanded = expandCustomFieldDescriptors(customFields, supportTables, masterTables);
-  const baseLabel = `${baseProfile?.fullName || "Candidate"} (${baseProfile?.profileId || "-"})`;
+  const baseLabel = `${combineEnGu(baseProfile?.fullName, baseProfile?.guFields?.fullName)} (${baseProfile?.profileId || "-"})`;
 
-  list.forEach((p, idx) => {
-    if (idx > 0) doc.addPage();
-    const age = calculateAge(p.dob) ?? "-";
-
-    // Header Banner
-    doc.setFillColor(13, 75, 94);
-    doc.rect(0, 0, 595, 82, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.text(
-      list.length > 1
-        ? `PROPOSED MATCH ${idx + 1} OF ${list.length} — COMMUNITY MATRIMONY`
-        : "PROPOSED MATCH BIODATA — COMMUNITY MATRIMONY",
-      40,
-      32
-    );
-    doc.setFontSize(10);
-    doc.text(`Prepared For: ${baseLabel}`, 40, 51);
-    doc.text(`Match Profile ID: ${p.profileId || ""}   |   Status: ${(p.status || "approved").toUpperCase()}`, 40, 67);
-
-    // Optional Photo (if inline base64 data URL)
-    const hasInlinePhoto = Boolean(p.photo && String(p.photo).startsWith("data:image"));
-    if (hasInlinePhoto) {
-      try {
-        doc.addImage(p.photo, "JPEG", 445, 98, 110, 125);
-        doc.setDrawColor(217, 119, 6);
-        doc.rect(445, 98, 110, 125);
-      } catch {}
-    }
-
-    const rows = [
-      ["Full Name", p.fullName || "-"],
-      ["Surname", p.surname || "-"],
-      ["Gender", p.gender || "-"],
-      ["Date of Birth / Age", `${p.dob || "-"} (${age} Yrs)`],
-      ["Height", p.height || "-"],
-      ["Marital Status", p.maritalStatus || "-"],
-      ["Diet", p.diet || "-"],
-      ["Native Village (Vatan)", p.nativeVillage || "-"],
-      ["Mosal Surname & Village", p.mosal || "-"],
-      ["Gotra / Kuldevi", p.gotra || "-"],
-      ["Current City", `${p.city || "-"}${p.isNri ? " (NRI)" : ""}`],
-      ["Education", p.education || "-"],
-      ["Occupation", p.occupation || "-"],
-      ["Company / Business", p.company || "-"],
-      ["Annual Income", p.income || "-"],
-      ["Father's Name & Occupation", p.fatherName || "-"],
-      ["Mother's Name", p.motherName || "-"],
-      ["Siblings", p.siblings || "-"],
-      ["Managed By", p.managedBy || "-"],
-      ["Mobile / WhatsApp", p.mobile || "-"],
-      ["Email", p.email || "-"],
-      ...expanded.map((desc) => {
-        const val = p.customFields?.[desc.key];
-        const display = Array.isArray(val)
-          ? val.join(", ") || "-"
-          : typeof val === "boolean"
-          ? val
-            ? "Yes"
-            : "No"
-          : desc.type === "file" && val
-          ? "File Attached"
-          : val || "-";
-        return [desc.labelEn || desc.key, String(display)];
-      }),
-      ["Additional Notes", p.notes || "-"]
-    ];
-
-    autoTable(doc, {
-      startY: 98,
-      margin: { right: hasInlinePhoto ? 170 : 40 },
-      body: rows,
-      theme: "grid",
-      styles: { fontSize: 9.5, cellPadding: 5.5 },
-      columnStyles: {
-        0: { fontStyle: "bold", fillColor: [240, 253, 244], textColor: [20, 83, 45], cellWidth: 155 }
-      }
+  for (let idx = 0; idx < list.length; idx++) {
+    const p = list[idx];
+    await renderBilingualBiodataToPdfDoc(doc, p, {
+      headerTitle:
+        list.length > 1
+          ? `PROPOSED MATCH ${idx + 1}/${list.length}  |  પ્રસ્તાવિત પરિચય ${idx + 1}/${list.length}`
+          : "PROPOSED MATCH BIODATA  |  પ્રસ્તાવિત લગ્ન પરિચય",
+      subLine1: `Prepared For / કોના માટે: ${baseLabel}`,
+      subLine2: `Match ID: ${p.profileId || ""}   |   Status: ${(p.status || "approved").toUpperCase()}`,
+      customFields,
+      supportTables,
+      masterTables,
+      isFirstPage: idx === 0
     });
-  });
+  }
 
   const safeBaseId = (baseProfile?.profileId || "Candidate").replace(/[^a-zA-Z0-9_-]/g, "");
   const fileName =
@@ -1737,10 +1909,10 @@ export const shareOrSendProposedMatchesPdf = async (
       ? `Match_${list[0].profileId || "Profile"}_for_${safeBaseId}.pdf`
       : `Proposed_${list.length}_Matches_for_${safeBaseId}.pdf`;
 
-  const summaryList = list.map((p, i) => `${i + 1}. ${p.fullName || "-"} (${p.profileId || "-"})`).join("\n");
-  const coverMsg = `🙏 Namaste ${baseProfile?.fullName || ""},\n\nPlease find attached the PDF biodata for ${
-    list.length === 1 ? "the proposed match" : `${list.length} proposed matches`
-  } selected for ${baseLabel}:\n${summaryList}\n\n— Community Matrimony Committee`;
+  const summaryList = list
+    .map((p, i) => `${i + 1}. ${combineEnGu(p.fullName, p.guFields?.fullName)} (${p.profileId || "-"})`)
+    .join("\n");
+  const coverMsg = `🙏 Namaste / નમસ્તે ${combineEnGu(baseProfile?.fullName, baseProfile?.guFields?.fullName)},\n\nPlease find attached the English & Gujarati PDF biodata / અહીં અંગ્રેજી અને ગુજરાતી બાયોડેટા PDF મોકલેલ છે (${list.length}):\n${summaryList}\n\n— Community Matrimony Committee / સમાજ લગ્ન પરિચય સમિતિ`;
 
   // Mobile native share with PDF attachment (lets user pick WhatsApp directly on iOS / Android!)
   try {
@@ -1760,7 +1932,7 @@ export const shareOrSendProposedMatchesPdf = async (
     }
   }
 
-  // Desktop fallback: download PDF + open WhatsApp Web to the Selected Candidate's chat with cover note
+  // Desktop fallback: download PDF + open WhatsApp Web to the Selected Candidate's chat with bilingual cover note
   doc.save(fileName);
   const phone = formatWhatsAppPhone(baseProfile?.mobile);
   const url = phone
@@ -1768,4 +1940,31 @@ export const shareOrSendProposedMatchesPdf = async (
     : `https://wa.me/?text=${encodeURIComponent(coverMsg)}`;
   window.open(url, "_blank", "noopener,noreferrer");
   return { ok: true, mode: "download-and-wa", fileName, hasPhone: Boolean(phone) };
+};
+
+const _matrimonyTranslateCache = new Map();
+
+export const translateMatrimonyText = async (text, targetLang = "gu", sourceLang = "auto") => {
+  const clean = String(text || "").trim();
+  if (!clean) return "";
+  const sl = sourceLang === "gu" ? "gu" : sourceLang === "en" ? "en" : "auto";
+  const tl = targetLang === "en" ? "en" : "gu";
+  const cacheKey = `${sl}|${tl}|${clean}`;
+  if (_matrimonyTranslateCache.has(cacheKey)) {
+    return _matrimonyTranslateCache.get(cacheKey);
+  }
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(
+    clean
+  )}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Translation service unavailable.");
+  const data = await res.json();
+  const translated = Array.isArray(data?.[0])
+    ? data[0].map((seg) => (Array.isArray(seg) ? seg[0] || "" : "")).join("").trim()
+    : "";
+  if (translated) {
+    if (_matrimonyTranslateCache.size > 400) _matrimonyTranslateCache.clear();
+    _matrimonyTranslateCache.set(cacheKey, translated);
+  }
+  return translated;
 };
